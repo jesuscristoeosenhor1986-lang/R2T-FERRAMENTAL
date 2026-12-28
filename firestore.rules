@@ -1,0 +1,345 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'erivaldosantosbacelar@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'unitCode', 'seeded', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'unitCode', 'seeded', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.unitCode is string && data.unitCode.size() >= 1 && data.unitCode.size() <= 40
+        && data.seeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEquipmentItem(data) {
+      return data.keys().hasAll([
+          'ownerId', 'idEquipamento', 'idCodigo', 'descricao', 'unidade',
+          'saldo', 'ca', 'validadeCa', 'patrimonio', 'fornecedor',
+          'imagem', 'observacao', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'idEquipamento', 'idCodigo', 'descricao', 'unidade',
+          'saldo', 'ca', 'validadeCa', 'patrimonio', 'fornecedor',
+          'imagem', 'observacao', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.idEquipamento is string && data.idEquipamento.size() <= 60
+        && data.idCodigo is string && data.idCodigo.size() >= 1 && data.idCodigo.size() <= 40 && data.idCodigo.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.descricao is string && data.descricao.size() >= 1 && data.descricao.size() <= 240
+        && data.unidade is string && data.unidade.size() >= 1 && data.unidade.size() <= 20
+        && data.saldo is number && data.saldo >= 0 && data.saldo <= 1000000
+        && data.ca is string && data.ca.size() <= 40
+        && data.validadeCa is string && data.validadeCa.size() <= 20
+        && data.patrimonio is string && data.patrimonio.size() <= 80
+        && data.fornecedor is string && data.fornecedor.size() <= 80
+        && data.imagem is string && data.imagem.size() <= 400
+        && data.observacao is string && data.observacao.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStockMovement(data) {
+      return data.keys().hasAll([
+          'ownerId', 'itemId', 'idCodigo', 'descricao', 'tipo',
+          'quantidade', 'saldoAnterior', 'saldoPosterior', 'responsavel',
+          'motivo', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'itemId', 'idCodigo', 'descricao', 'tipo',
+          'quantidade', 'saldoAnterior', 'saldoPosterior', 'responsavel',
+          'motivo', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.itemId)
+        && data.idCodigo is string && data.idCodigo.size() >= 1 && data.idCodigo.size() <= 40 && data.idCodigo.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.descricao is string && data.descricao.size() >= 1 && data.descricao.size() <= 240
+        && data.tipo in ['ENTRADA', 'SAIDA', 'DEVOLUCAO', 'AJUSTE']
+        && data.quantidade is number && data.quantidade >= 0 && data.quantidade <= 1000000
+        && data.saldoAnterior is number && data.saldoAnterior >= 0 && data.saldoAnterior <= 1000000
+        && data.saldoPosterior is number && data.saldoPosterior >= 0 && data.saldoPosterior <= 1000000
+        && data.responsavel is string && data.responsavel.size() >= 1 && data.responsavel.size() <= 120
+        && data.motivo is string && data.motivo.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCollaborator(data) {
+      return data.keys().hasAll([
+          'ownerId', 'nome', 'matricula', 'funcao', 'equipe',
+          'telefone', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'nome', 'matricula', 'funcao', 'equipe',
+          'telefone', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.nome is string && data.nome.size() >= 2 && data.nome.size() <= 120
+        && data.matricula is string && data.matricula.size() <= 40
+        && data.funcao is string && data.funcao.size() >= 1 && data.funcao.size() <= 80
+        && data.equipe is string && data.equipe.size() <= 80
+        && data.telefone is string && data.telefone.size() <= 30
+        && data.status in ['ATIVO', 'AFASTADO', 'DESLIGADO']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFichaEpi(data) {
+      return data.keys().hasAll([
+          'ownerId', 'numero', 'collaboratorId', 'nome', 'matricula',
+          'funcao', 'numeroBotina', 'numeroCalca', 'dataAdmissao',
+          'dataDemissao', 'itemCount', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'numero', 'collaboratorId', 'nome', 'matricula',
+          'funcao', 'numeroBotina', 'numeroCalca', 'dataAdmissao',
+          'dataDemissao', 'itemCount', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.numero is string && data.numero.size() >= 1 && data.numero.size() <= 30
+        && data.collaboratorId is string && data.collaboratorId.size() <= 128 && (data.collaboratorId == '' || isValidId(data.collaboratorId))
+        && data.nome is string && data.nome.size() <= 120
+        && data.matricula is string && data.matricula.size() <= 40
+        && data.funcao is string && data.funcao.size() <= 80
+        && data.numeroBotina is string && data.numeroBotina.size() <= 20
+        && data.numeroCalca is string && data.numeroCalca.size() <= 20
+        && data.dataAdmissao is string && data.dataAdmissao.size() <= 20
+        && data.dataDemissao is string && data.dataDemissao.size() <= 20
+        && data.itemCount is number && data.itemCount >= 0 && data.itemCount <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFichaEpiEntry(data) {
+      return data.keys().hasAll([
+          'ownerId', 'fichaId', 'quantidade', 'descricao',
+          'ca', 'validadeCa', 'dataEntrega', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'fichaId', 'quantidade', 'descricao',
+          'ca', 'validadeCa', 'dataEntrega', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.fichaId)
+        && data.quantidade is number && data.quantidade >= 1 && data.quantidade <= 1000000
+        && data.descricao is string && data.descricao.size() >= 1 && data.descricao.size() <= 240
+        && data.ca is string && data.ca.size() <= 40
+        && data.validadeCa is string && data.validadeCa.size() <= 20
+        && data.dataEntrega is string && data.dataEntrega.size() <= 20
+        && data.createdAt is timestamp;
+    }
+
+    // --- Admin Registry ---
+    match /admins/{adminId} {
+      allow get: if isVerifiedUser() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin() && existing().uid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // --- Workspaces ---
+    match /workspaces/{workspaceId} {
+      allow get: if isVerifiedUser() && isValidId(workspaceId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && isValidWorkspace(incoming())
+        && incoming().ownerId == request.auth.uid
+        && workspaceId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(workspaceId)
+        && isValidWorkspace(incoming())
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'unitCode', 'seeded', 'updatedAt']) ||
+          isAdmin()
+        );
+
+      allow delete: if isAdmin() && isValidId(workspaceId);
+
+      // --- Equipment Items Subcollection ---
+      match /items/{itemId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(itemId) && (existing().ownerId == request.auth.uid || isAdmin());
+        allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(itemId)
+          && isValidEquipmentItem(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isWorkspaceOwner(workspaceId) || isAdmin());
+
+        allow update: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(itemId)
+          && isValidEquipmentItem(incoming())
+          && (isWorkspaceOwner(workspaceId) || isAdmin())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Quick Stock Adjustment
+            incoming().diff(existing()).affectedKeys().hasOnly(['saldo', 'observacao', 'updatedAt']) ||
+            // Action: Full Spreadsheet Row Edit
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'idEquipamento', 'idCodigo', 'descricao', 'unidade', 'saldo',
+              'ca', 'validadeCa', 'patrimonio', 'fornecedor', 'imagem',
+              'observacao', 'updatedAt'
+            ]) ||
+            isAdmin()
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(itemId)
+          && (isWorkspaceOwner(workspaceId) || isAdmin());
+      }
+
+      // --- Stock Movements Audit Log Subcollection ---
+      match /movements/{movementId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(movementId) && (existing().ownerId == request.auth.uid || isAdmin());
+        allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(movementId)
+          && isValidStockMovement(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && (isWorkspaceOwner(workspaceId) || isAdmin())
+          && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/items/$(incoming().itemId));
+
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(workspaceId) && isValidId(movementId);
+      }
+
+      // --- Collaborators Subcollection ---
+      match /collaborators/{collaboratorId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(collaboratorId) && (existing().ownerId == request.auth.uid || isAdmin());
+        allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(collaboratorId)
+          && isValidCollaborator(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isWorkspaceOwner(workspaceId) || isAdmin());
+
+        allow update: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(collaboratorId)
+          && isValidCollaborator(incoming())
+          && (isWorkspaceOwner(workspaceId) || isAdmin())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'nome', 'matricula', 'funcao', 'equipe', 'telefone', 'status', 'updatedAt'
+            ]) ||
+            isAdmin()
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(collaboratorId)
+          && (isAdmin() || isWorkspaceOwner(workspaceId));
+      }
+
+      // --- Immutable EPI Control Sheets Subcollection ---
+      match /fichasEpi/{fichaId} {
+        allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(fichaId) && (existing().ownerId == request.auth.uid || isAdmin());
+        allow list: if isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(fichaId)
+          && isValidFichaEpi(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && (isWorkspaceOwner(workspaceId) || isAdmin());
+
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(workspaceId)
+          && isValidId(fichaId)
+          && (isAdmin() || isWorkspaceOwner(workspaceId));
+
+        // Entries can only be written atomically when the parent FichaEpi is first created
+        match /entries/{entryId} {
+          allow get: if isVerifiedUser() && isValidId(workspaceId) && isValidId(fichaId) && isValidId(entryId) && (existing().ownerId == request.auth.uid || isAdmin());
+          allow list: if isVerifiedUser() && isValidId(workspaceId) && isValidId(fichaId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+          allow create: if isVerifiedUser()
+            && isValidId(workspaceId)
+            && isValidId(fichaId)
+            && isValidId(entryId)
+            && isValidFichaEpiEntry(incoming())
+            && incoming().ownerId == request.auth.uid
+            && incoming().fichaId == fichaId
+            && incoming().createdAt == request.time
+            && (isWorkspaceOwner(workspaceId) || isAdmin())
+            && !exists(/databases/$(database)/documents/workspaces/$(workspaceId)/fichasEpi/$(fichaId))
+            && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/fichasEpi/$(fichaId));
+
+          allow update: if false;
+          allow delete: if isVerifiedUser()
+            && isValidId(workspaceId)
+            && isValidId(fichaId)
+            && isValidId(entryId)
+            && (isAdmin() || isWorkspaceOwner(workspaceId));
+        }
+      }
+    }
+  }
+}

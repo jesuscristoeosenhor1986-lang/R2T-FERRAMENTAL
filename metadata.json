@@ -1,0 +1,6 @@
+{
+  "name": "R2T Ferramental — Controle de Almoxarifado",
+  "description": "Sistema profissional de controle de estoque, EPIs, EPCs, validade de CA, movimentações e etiquetas QR baseado na planilha R2T Ferramental Feira de Santana.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

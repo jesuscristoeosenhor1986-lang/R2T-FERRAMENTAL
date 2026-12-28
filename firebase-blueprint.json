@@ -1,0 +1,427 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized system administrator record keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Warehouse inventory workspace container (e.g., R2T-AMOX.FSA).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "unitCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "seeded": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "unitCode", "seeded", "createdAt", "updatedAt"]
+    },
+    "EquipmentItem": {
+      "title": "EquipmentItem",
+      "description": "Equipment, PPE (EPI), EPC, or tool item matching the R2T Ferramental spreadsheet schema.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "idEquipamento": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "idCodigo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "descricao": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "unidade": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "saldo": {
+          "type": "number"
+        },
+        "ca": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "validadeCa": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "patrimonio": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "fornecedor": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "imagem": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "observacao": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "idEquipamento",
+        "idCodigo",
+        "descricao",
+        "unidade",
+        "saldo",
+        "ca",
+        "validadeCa",
+        "patrimonio",
+        "fornecedor",
+        "imagem",
+        "observacao",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Audit log of stock entries, exits, returns, and adjustments.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "idCodigo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "descricao": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "tipo": {
+          "type": "string",
+          "enum": ["ENTRADA", "SAIDA", "DEVOLUCAO", "AJUSTE"]
+        },
+        "quantidade": {
+          "type": "number"
+        },
+        "saldoAnterior": {
+          "type": "number"
+        },
+        "saldoPosterior": {
+          "type": "number"
+        },
+        "responsavel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "motivo": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "itemId",
+        "idCodigo",
+        "descricao",
+        "tipo",
+        "quantidade",
+        "saldoAnterior",
+        "saldoPosterior",
+        "responsavel",
+        "motivo",
+        "createdAt"
+      ]
+    },
+    "Collaborator": {
+      "title": "Collaborator",
+      "description": "Registered warehouse/field technician or employee eligible to receive PPE and tooling.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "matricula": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "funcao": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "equipe": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "telefone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ATIVO", "AFASTADO", "DESLIGADO"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "nome",
+        "matricula",
+        "funcao",
+        "equipe",
+        "telefone",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FichaEpi": {
+      "title": "FichaEpi",
+      "description": "Immutable, sequentially numbered EPI control sheet record preventing new entries from being merged into prior sheets.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "numero": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "collaboratorId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "nome": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "matricula": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "funcao": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "numeroBotina": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "numeroCalca": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "dataAdmissao": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "dataDemissao": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "itemCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "numero",
+        "collaboratorId",
+        "nome",
+        "matricula",
+        "funcao",
+        "numeroBotina",
+        "numeroCalca",
+        "dataAdmissao",
+        "dataDemissao",
+        "itemCount",
+        "createdAt"
+      ]
+    },
+    "FichaEpiEntry": {
+      "title": "FichaEpiEntry",
+      "description": "Immutable EPI row issued exclusively inside a single FichaEpi document at creation time.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fichaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quantidade": {
+          "type": "number"
+        },
+        "descricao": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "ca": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "validadeCa": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "dataEntrega": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "fichaId",
+        "quantidade",
+        "descricao",
+        "ca",
+        "validadeCa",
+        "dataEntrega",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Administrator role registry."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Warehouse workspace metadata and ownership."
+    },
+    "/workspaces/{workspaceId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/EquipmentItem" },
+      "description": "Equipment and PPE spreadsheet rows belonging to a workspace."
+    },
+    "/workspaces/{workspaceId}/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Immutable stock movement audit log belonging to a workspace."
+    },
+    "/workspaces/{workspaceId}/collaborators/{collaboratorId}": {
+      "schema": { "$ref": "#/entities/Collaborator" },
+      "description": "Registered collaborators/technicians belonging to a workspace."
+    },
+    "/workspaces/{workspaceId}/fichasEpi/{fichaId}": {
+      "schema": { "$ref": "#/entities/FichaEpi" },
+      "description": "Immutable numbered EPI control sheets belonging to a workspace."
+    },
+    "/workspaces/{workspaceId}/fichasEpi/{fichaId}/entries/{entryId}": {
+      "schema": { "$ref": "#/entities/FichaEpiEntry" },
+      "description": "Immutable line items created atomically with their parent FichaEpi."
+    }
+  }
+}
