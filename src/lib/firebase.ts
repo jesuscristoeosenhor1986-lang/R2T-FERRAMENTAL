@@ -37,6 +37,10 @@ export function getGoogleAccessToken(): string | null {
   return cachedAccessToken;
 }
 
+export function setGoogleAccessToken(token: string | null): void {
+  cachedAccessToken = token;
+}
+
 export function clearGoogleAccessToken(): void {
   cachedAccessToken = null;
 }

@@ -20,8 +20,8 @@ import {
   clearGoogleAccessToken,
   formatFirebaseAuthError,
   getGoogleAccessToken,
-  requestGoogleWorkspaceToken,
 } from '../lib/firebase';
+import { requestDriveAccessToken } from '../utils/googleDriveDb';
 import {
   DriveAuthError,
   DriveFileSummary,
@@ -145,7 +145,7 @@ export function GoogleDriveModal({
     setBusyAction('auth');
     setErrorMessage(null);
     try {
-      const { accessToken: token } = await requestGoogleWorkspaceToken();
+      const token = await requestDriveAccessToken({ prompt: 'select_account' });
       setAccessToken(token);
       onToast('Google Drive conectado com sucesso.');
       await refreshFiles(token);

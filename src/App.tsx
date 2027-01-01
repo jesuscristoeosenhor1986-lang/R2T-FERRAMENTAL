@@ -14,6 +14,7 @@ import {
   FolderSync,
   HardDrive,
   LayoutDashboard,
+  Loader2,
   LogIn,
   LogOut,
   Mail,
@@ -24,6 +25,8 @@ import {
   Plus,
   Printer,
   QrCode,
+  RefreshCw,
+  Save,
   ScanBarcode,
   ScanText,
   Search,
@@ -120,6 +123,16 @@ export default function App() {
     clearAuthError,
     syncError,
     clearSyncError,
+    driveConnected,
+    driveProfile,
+    driveDbMeta,
+    driveSyncState,
+    driveError,
+    clearDriveError,
+    connectGoogleDriveDb,
+    saveGoogleDriveDbNow,
+    reloadFromGoogleDriveDb,
+    disconnectGoogleDriveDb,
     items,
     movements,
     collaborators,
@@ -183,6 +196,7 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showAuthGuide, setShowAuthGuide] = useState(false);
   const [domainCopied, setDomainCopied] = useState(false);
+  const [confirmReloadDrive, setConfirmReloadDrive] = useState(false);
   const [policy, setPolicy] = useState<InventoryPolicyConfig>(() => loadPolicyConfig());
 
   useEffect(() => {
@@ -204,6 +218,64 @@ export default function App() {
     setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
     }, 3500);
+  };
+
+  const formatDriveSyncTime = (iso?: string) => {
+    if (!iso) return '';
+    try {
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return '';
+      return dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return '';
+    }
+  };
+
+  const handleConnectDriveDb = async () => {
+    setConfirmReloadDrive(false);
+    try {
+      const result = await connectGoogleDriveDb();
+      setAccountMenuOpen(false);
+      setMobileMenuOpen(false);
+      if (result.created) {
+        showToast(
+          `Banco criado no Google Drive (${result.itemCount} itens salvos em r2t-almoxarifado-db.json).`
+        );
+      } else {
+        showToast(
+          `Google Drive conectado! ${result.itemCount} itens carregados do arquivo r2t-almoxarifado-db.json.`
+        );
+      }
+    } catch {
+      // driveError banner already displays friendly error
+    }
+  };
+
+  const handleSaveDriveDbNow = async () => {
+    try {
+      await saveGoogleDriveDbNow();
+      showToast('Alterações salvas no Google Drive.');
+    } catch {
+      // driveError banner already displays friendly error
+    }
+  };
+
+  const handleReloadDriveDb = async () => {
+    setConfirmReloadDrive(false);
+    try {
+      const snap = await reloadFromGoogleDriveDb();
+      showToast(`Dados recarregados do Google Drive (${snap.items.length} itens).`);
+    } catch {
+      // driveError banner already displays friendly error
+    }
+  };
+
+  const handleDisconnectDriveDb = () => {
+    setConfirmReloadDrive(false);
+    disconnectGoogleDriveDb();
+    setAccountMenuOpen(false);
+    setMobileMenuOpen(false);
+    showToast('Google Drive desconectado. Seus dados continuam salvos localmente neste navegador.');
   };
 
   useEffect(() => {
@@ -822,7 +894,108 @@ export default function App() {
                   role="menu"
                   className="absolute left-0 mt-2 w-72 max-w-[calc(100vw-2rem)] bg-white border border-slate-300 shadow-lg z-40"
                 >
-                  {user ? (
+                  {driveConnected ? (
+                    <>
+                      <div className="px-3.5 py-3 border-b border-slate-200 bg-slate-50/80 space-y-1.5">
+                        <div className="text-xs font-semibold text-slate-900 truncate">
+                          {driveProfile?.name || 'Google Drive conectado'}
+                        </div>
+                        {driveProfile?.email && (
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {driveProfile.email}
+                          </div>
+                        )}
+                        <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 font-medium pt-0.5">
+                          {driveSyncState === 'saving' || driveSyncState === 'loading' ? (
+                            <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                          ) : (
+                            <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>
+                            {driveSyncState === 'saving'
+                              ? 'Salvando no Google Drive...'
+                              : driveSyncState === 'loading'
+                                ? 'Carregando do Drive...'
+                                : driveDbMeta?.lastSyncedAt
+                                  ? `Drive ativo · ${formatDriveSyncTime(driveDbMeta.lastSyncedAt)}`
+                                  : 'Banco Google Drive ativo'}
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500 truncate">
+                          r2t-almoxarifado-db.json
+                        </div>
+                      </div>
+                      <div className="p-1.5 space-y-0.5">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={driveSyncState === 'saving' || driveSyncState === 'loading'}
+                          onClick={() => void handleSaveDriveDbNow()}
+                          className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          <Save className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
+                          <span>SALVAR AGORA NO DRIVE</span>
+                        </button>
+                        {!confirmReloadDrive ? (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={driveSyncState === 'saving' || driveSyncState === 'loading'}
+                            onClick={() => setConfirmReloadDrive(true)}
+                            className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5 shrink-0 text-sky-700" />
+                            <span>RECARREGAR DO DRIVE</span>
+                          </button>
+                        ) : (
+                          <div className="mx-1 my-1 p-2.5 bg-amber-50 border border-amber-300 space-y-2">
+                            <p className="text-[11px] text-amber-950 leading-relaxed">
+                              Substituir os dados atuais pelos do arquivo salvo no Google Drive?
+                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleReloadDriveDb()}
+                                className="flex-1 px-2 py-1 text-[11px] font-semibold bg-amber-700 text-white hover:bg-amber-800 cursor-pointer"
+                              >
+                                Confirmar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmReloadDrive(false)}
+                                className="px-2 py-1 text-[11px] font-medium border border-amber-300 bg-white text-amber-900 hover:bg-amber-100 cursor-pointer"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {driveDbMeta?.webViewLink && (
+                          <a
+                            href={driveDbMeta.webViewLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            role="menuitem"
+                            onClick={() => setAccountMenuOpen(false)}
+                            className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0 text-slate-500" />
+                            <span>ABRIR ARQUIVO NO DRIVE</span>
+                          </a>
+                        )}
+                        <PWAInstallButton onAction={() => setAccountMenuOpen(false)} />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={handleDisconnectDriveDb}
+                          className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                        >
+                          <LogOut className="w-3.5 h-3.5 shrink-0" />
+                          <span>DESCONECTAR DRIVE</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : user ? (
                     <>
                       <div className="px-3.5 py-3 border-b border-slate-200 bg-slate-50/80 space-y-1.5">
                         <div className="text-xs font-semibold text-slate-900 truncate">
@@ -855,26 +1028,58 @@ export default function App() {
                   ) : (
                     <div className="p-3.5 space-y-2.5">
                       <p className="text-[11px] text-slate-600 leading-relaxed">
-                        Entre com sua conta Google para salvar alterações e movimentações na nuvem.
+                        Conecte seu <strong>Google Drive</strong> para salvar estoque, movimentações, colaboradores e Fichas EPI automaticamente na nuvem.
                       </p>
                       <button
                         type="button"
                         role="menuitem"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
-                          void handleSignIn();
-                        }}
-                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-900 text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                        disabled={driveSyncState === 'connecting'}
+                        onClick={() => void handleConnectDriveDb()}
+                        className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold bg-white text-slate-900 border border-slate-300 hover:bg-slate-50 disabled:opacity-60 transition-colors cursor-pointer"
                       >
-                        <LogIn className="w-3.5 h-3.5" />
-                        <span>ENTRAR COM GOOGLE</span>
+                        {driveSyncState === 'connecting' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />
+                        ) : (
+                          <svg
+                            viewBox="0 0 24 24"
+                            className="w-4 h-4 shrink-0"
+                            aria-hidden="true"
+                          >
+                            <path
+                              fill="#4285F4"
+                              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                            />
+                            <path
+                              fill="#34A853"
+                              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+                            />
+                            <path
+                              fill="#FBBC05"
+                              d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+                            />
+                            <path
+                              fill="#EA4335"
+                              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+                            />
+                          </svg>
+                        )}
+                        <span>
+                          {driveSyncState === 'connecting'
+                            ? 'CONECTANDO...'
+                            : 'CONECTAR GOOGLE DRIVE'}
+                        </span>
                       </button>
+                      {driveDbMeta?.lastSyncedAt && (
+                        <p className="text-[10px] text-slate-500">
+                          Último backup no Drive: {formatDriveSyncTime(driveDbMeta.lastSyncedAt)}
+                        </p>
+                      )}
                       <div className="pt-1 border-t border-slate-100">
                         <PWAInstallButton onAction={() => setAccountMenuOpen(false)} />
                       </div>
-                      {authError && (
+                      {driveError && (
                         <p className="text-[11px] text-red-700 leading-relaxed break-words">
-                          {authError}
+                          {driveError}
                         </p>
                       )}
                     </div>
@@ -1131,7 +1336,60 @@ export default function App() {
 
           {/* Account & Cloud Persistence Footer */}
           <div className="p-4 border-t border-slate-200 bg-slate-50/70 space-y-2.5">
-            {user ? (
+            {driveConnected ? (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-slate-900 truncate">
+                      {driveProfile?.name || 'Google Drive conectado'}
+                    </div>
+                    {driveProfile?.email && (
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {driveProfile.email}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDisconnectDriveDb}
+                    className="p-1.5 text-slate-500 hover:text-slate-900 border border-slate-200 bg-white cursor-pointer"
+                    title="Desconectar Google Drive"
+                    aria-label="Desconectar Google Drive"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 font-medium">
+                  {driveSyncState === 'saving' || driveSyncState === 'loading' ? (
+                    <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                  ) : (
+                    <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>
+                    {driveSyncState === 'saving'
+                      ? 'Salvando no Drive...'
+                      : driveDbMeta?.lastSyncedAt
+                        ? `Drive ativo · ${formatDriveSyncTime(driveDbMeta.lastSyncedAt)}`
+                        : 'Banco Google Drive ativo'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={driveSyncState === 'saving' || driveSyncState === 'loading'}
+                  onClick={() => void handleSaveDriveDbNow()}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-medium border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Salvar agora no Drive</span>
+                </button>
+                <div className="pt-1 border-t border-slate-200">
+                  <PWAInstallButton
+                    className="border border-sky-200 bg-sky-50/70 justify-center"
+                    onAction={() => setMobileMenuOpen(false)}
+                  />
+                </div>
+              </>
+            ) : user ? (
               <>
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
@@ -1166,19 +1424,28 @@ export default function App() {
             ) : (
               <div className="space-y-2">
                 <p className="text-[11px] text-slate-600 leading-relaxed">
-                  Entre com sua conta Google para salvar alterações e movimentações na nuvem.
+                  Conecte seu Google Drive para salvar seus dados automaticamente em um arquivo na nuvem.
                 </p>
                 <button
                   type="button"
-                  onClick={() => void handleSignIn()}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-900 text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                  disabled={driveSyncState === 'connecting'}
+                  onClick={() => void handleConnectDriveDb()}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold bg-white text-slate-900 border border-slate-300 hover:bg-slate-100 disabled:opacity-60 transition-colors cursor-pointer"
                 >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>Entrar com Google</span>
+                  {driveSyncState === 'connecting' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />
+                  ) : (
+                    <HardDrive className="w-3.5 h-3.5 text-sky-700" />
+                  )}
+                  <span>
+                    {driveSyncState === 'connecting'
+                      ? 'Conectando...'
+                      : 'Conectar Google Drive'}
+                  </span>
                 </button>
-                {authError && (
+                {driveError && (
                   <p className="text-[11px] text-red-700 leading-relaxed break-words">
-                    {authError}
+                    {driveError}
                   </p>
                 )}
               </div>
@@ -1188,8 +1455,45 @@ export default function App() {
 
         {/* Main Workspace Content */}
         <main className="flex-1 min-w-0 p-4 lg:p-6 space-y-5">
+          {/* Google Drive Error Banner */}
+          {driveError && (
+            <div
+              role="alert"
+              className="bg-red-50 border border-red-300 px-4 py-3 text-xs text-red-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="font-semibold">Erro ao conectar ou salvar no Google Drive</p>
+                  <p className="mt-0.5 break-words text-red-800 leading-relaxed">
+                    {driveError}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleConnectDriveDb()}
+                  className="px-3 py-1.5 text-[11px] font-semibold bg-red-700 text-white hover:bg-red-800 cursor-pointer"
+                >
+                  Reconectar Google Drive
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearDriveError();
+                    showToast('Modo local ativo — seus dados continuam salvos neste navegador.');
+                  }}
+                  className="px-2.5 py-1.5 text-[11px] font-medium border border-red-300 bg-white text-red-800 hover:bg-red-100 cursor-pointer"
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Auth Error Banner */}
-          {authError && !user && (
+          {authError && !user && !driveConnected && (
             <div
               role="alert"
               className="bg-red-50 border border-red-300 px-4 py-3 text-xs text-red-900 space-y-3 no-print"

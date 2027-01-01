@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
@@ -26,6 +26,22 @@ import {
   signInWithGoogle,
   signOutUser,
 } from '../lib/firebase';
+import {
+  DriveDatabaseSnapshot,
+  DriveDbMeta,
+  DriveUserProfile,
+  disconnectDriveSession,
+  fetchDriveUserProfile,
+  getActiveDriveToken,
+  loadDriveDbMeta,
+  loadLocalDbSnapshot,
+  loadOrCreateDriveDatabase,
+  readDriveDatabaseFile,
+  requestDriveAccessToken,
+  saveDriveDbMeta,
+  saveDriveDatabase,
+  saveLocalDbSnapshot,
+} from '../utils/googleDriveDb';
 import {
   Collaborator,
   CollaboratorFormValues,
@@ -81,17 +97,47 @@ export function useInventoryStore() {
   const [cloudMovements, setCloudMovements] = useState<StockMovement[]>([]);
   const [cloudCollaborators, setCloudCollaborators] = useState<Collaborator[]>([]);
   const [cloudFichasEpi, setCloudFichasEpi] = useState<FichaEpi[]>([]);
-  const [localItems, setLocalItems] = useState<EquipmentItem[]>(INITIAL_R2T_ITEMS);
-  const [localMovements, setLocalMovements] = useState<StockMovement[]>([]);
-  const [localCollaborators, setLocalCollaborators] = useState<Collaborator[]>([]);
-  const [localFichasEpi, setLocalFichasEpi] = useState<FichaEpi[]>([]);
-  const [localFichaEntries, setLocalFichaEntries] = useState<Record<string, FichaEpiEntry[]>>({});
+  const initialLocal = useMemo(() => loadLocalDbSnapshot(), []);
+  const [localItems, setLocalItems] = useState<EquipmentItem[]>(() =>
+    Array.isArray(initialLocal?.items) && initialLocal.items.length > 0
+      ? initialLocal.items
+      : INITIAL_R2T_ITEMS
+  );
+  const [localMovements, setLocalMovements] = useState<StockMovement[]>(() =>
+    Array.isArray(initialLocal?.movements) ? initialLocal.movements : []
+  );
+  const [localCollaborators, setLocalCollaborators] = useState<Collaborator[]>(() =>
+    Array.isArray(initialLocal?.collaborators) ? initialLocal.collaborators : []
+  );
+  const [localFichasEpi, setLocalFichasEpi] = useState<FichaEpi[]>(() =>
+    Array.isArray(initialLocal?.fichasEpi) ? initialLocal.fichasEpi : []
+  );
+  const [localFichaEntries, setLocalFichaEntries] = useState<
+    Record<string, FichaEpiEntry[]>
+  >(() =>
+    initialLocal?.fichaEntries && typeof initialLocal.fichaEntries === 'object'
+      ? initialLocal.fichaEntries
+      : {}
+  );
   const [loadingCloud, setLoadingCloud] = useState(false);
   const [syncingAction, setSyncingAction] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
+  // Google Drive JSON database state (bypasses Firebase App Check via direct GIS OAuth)
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveProfile, setDriveProfile] = useState<DriveUserProfile | null>(null);
+  const [driveDbMeta, setDriveDbMeta] = useState<DriveDbMeta | null>(() => loadDriveDbMeta());
+  const [driveSyncState, setDriveSyncState] = useState<
+    'idle' | 'connecting' | 'saving' | 'loading' | 'error'
+  >('idle');
+  const [driveError, setDriveError] = useState<string | null>(null);
+  const suppressNextDriveSaveRef = React.useRef(false);
+  const driveSaveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const localSaveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const clearSyncError = useCallback(() => setSyncError(null), []);
+  const clearDriveError = useCallback(() => setDriveError(null), []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (currentUser) => {
@@ -342,6 +388,231 @@ export function useInventoryStore() {
 
   const clearAuthError = useCallback(() => {
     setAuthError(null);
+  }, []);
+
+  // Persist local offline mirror (no tokens stored) so work survives page reloads
+  useEffect(() => {
+    if (localSaveTimerRef.current) clearTimeout(localSaveTimerRef.current);
+    localSaveTimerRef.current = setTimeout(() => {
+      const snapshot: DriveDatabaseSnapshot = {
+        version: 1,
+        unitCode: 'R2T-AMOX.FSA',
+        updatedAt: new Date().toISOString(),
+        items: localItems,
+        movements: localMovements,
+        collaborators: localCollaborators,
+        fichasEpi: localFichasEpi,
+        fichaEntries: localFichaEntries,
+      };
+      saveLocalDbSnapshot(snapshot);
+    }, 500);
+    return () => {
+      if (localSaveTimerRef.current) clearTimeout(localSaveTimerRef.current);
+    };
+  }, [localItems, localMovements, localCollaborators, localFichasEpi, localFichaEntries]);
+
+  // Debounced auto-save to Google Drive JSON database whenever data mutates
+  useEffect(() => {
+    if (!driveConnected || !driveDbMeta?.fileId || isCloudMode) return;
+    if (suppressNextDriveSaveRef.current) {
+      suppressNextDriveSaveRef.current = false;
+      return;
+    }
+    const token = getActiveDriveToken();
+    if (!token) return;
+
+    if (driveSaveTimerRef.current) clearTimeout(driveSaveTimerRef.current);
+    driveSaveTimerRef.current = setTimeout(async () => {
+      const liveToken = getActiveDriveToken();
+      if (!liveToken || !driveDbMeta?.fileId) return;
+      setDriveSyncState('saving');
+      setDriveError(null);
+      try {
+        const savedAt = await saveDriveDatabase(liveToken, driveDbMeta.fileId, {
+          version: 1,
+          unitCode: 'R2T-AMOX.FSA',
+          updatedAt: new Date().toISOString(),
+          items: localItems,
+          movements: localMovements,
+          collaborators: localCollaborators,
+          fichasEpi: localFichasEpi,
+          fichaEntries: localFichaEntries,
+        });
+        const nextMeta: DriveDbMeta = { ...driveDbMeta, lastSyncedAt: savedAt };
+        setDriveDbMeta(nextMeta);
+        saveDriveDbMeta(nextMeta);
+        setDriveSyncState('idle');
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Falha ao salvar alterações no Google Drive.';
+        setDriveError(msg);
+        setDriveSyncState('error');
+        if (err instanceof Error && err.name === 'DriveAuthError') {
+          setDriveConnected(false);
+        }
+      }
+    }, 1500);
+
+    return () => {
+      if (driveSaveTimerRef.current) clearTimeout(driveSaveTimerRef.current);
+    };
+  }, [
+    driveConnected,
+    driveDbMeta,
+    isCloudMode,
+    localItems,
+    localMovements,
+    localCollaborators,
+    localFichasEpi,
+    localFichaEntries,
+  ]);
+
+  const applyDriveSnapshot = useCallback((snapshot: DriveDatabaseSnapshot) => {
+    suppressNextDriveSaveRef.current = true;
+    setLocalItems(snapshot.items.length > 0 ? snapshot.items : INITIAL_R2T_ITEMS);
+    setLocalMovements(snapshot.movements);
+    setLocalCollaborators(snapshot.collaborators);
+    setLocalFichasEpi(snapshot.fichasEpi);
+    setLocalFichaEntries(snapshot.fichaEntries);
+    saveLocalDbSnapshot(snapshot);
+  }, []);
+
+  const connectGoogleDriveDb = useCallback(async () => {
+    setDriveError(null);
+    setDriveSyncState('connecting');
+    try {
+      const token = await requestDriveAccessToken({ prompt: 'select_account' });
+      const profile = await fetchDriveUserProfile(token);
+      setDriveProfile(profile);
+
+      const currentSnapshot: DriveDatabaseSnapshot = {
+        version: 1,
+        unitCode: 'R2T-AMOX.FSA',
+        updatedAt: new Date().toISOString(),
+        items: localItems,
+        movements: localMovements,
+        collaborators: localCollaborators,
+        fichasEpi: localFichasEpi,
+        fichaEntries: localFichaEntries,
+      };
+      const { meta, snapshot, created } = await loadOrCreateDriveDatabase(
+        token,
+        currentSnapshot
+      );
+      setDriveDbMeta(meta);
+      setDriveConnected(true);
+      setDriveSyncState('idle');
+
+      if (!created) {
+        applyDriveSnapshot(snapshot);
+      }
+      return {
+        created,
+        meta,
+        itemCount: created ? currentSnapshot.items.length : snapshot.items.length,
+        profile,
+      };
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível conectar ao Google Drive.';
+      setDriveError(msg);
+      setDriveSyncState('error');
+      throw err;
+    }
+  }, [
+    applyDriveSnapshot,
+    localCollaborators,
+    localFichaEntries,
+    localFichasEpi,
+    localItems,
+    localMovements,
+  ]);
+
+  const saveGoogleDriveDbNow = useCallback(async () => {
+    const token = getActiveDriveToken();
+    if (!token || !driveDbMeta?.fileId) {
+      throw new Error('Conecte ao Google Drive primeiro para salvar na nuvem.');
+    }
+    setDriveError(null);
+    setDriveSyncState('saving');
+    try {
+      const savedAt = await saveDriveDatabase(token, driveDbMeta.fileId, {
+        version: 1,
+        unitCode: 'R2T-AMOX.FSA',
+        updatedAt: new Date().toISOString(),
+        items: localItems,
+        movements: localMovements,
+        collaborators: localCollaborators,
+        fichasEpi: localFichasEpi,
+        fichaEntries: localFichaEntries,
+      });
+      const nextMeta: DriveDbMeta = { ...driveDbMeta, lastSyncedAt: savedAt };
+      setDriveDbMeta(nextMeta);
+      saveDriveDbMeta(nextMeta);
+      setDriveSyncState('idle');
+      return savedAt;
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Erro ao salvar dados no Google Drive.';
+      setDriveError(msg);
+      setDriveSyncState('error');
+      if (err instanceof Error && err.name === 'DriveAuthError') {
+        setDriveConnected(false);
+      }
+      throw err;
+    }
+  }, [
+    driveDbMeta,
+    localCollaborators,
+    localFichaEntries,
+    localFichasEpi,
+    localItems,
+    localMovements,
+  ]);
+
+  const reloadFromGoogleDriveDb = useCallback(async () => {
+    const token = getActiveDriveToken();
+    if (!token || !driveDbMeta?.fileId) {
+      throw new Error('Conecte ao Google Drive primeiro para recarregar os dados.');
+    }
+    setDriveError(null);
+    setDriveSyncState('loading');
+    try {
+      const snapshot = await readDriveDatabaseFile(token, driveDbMeta.fileId);
+      applyDriveSnapshot(snapshot);
+      const nextMeta: DriveDbMeta = {
+        ...driveDbMeta,
+        lastSyncedAt: snapshot.updatedAt || new Date().toISOString(),
+      };
+      setDriveDbMeta(nextMeta);
+      saveDriveDbMeta(nextMeta);
+      setDriveSyncState('idle');
+      return snapshot;
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Erro ao carregar dados do Google Drive.';
+      setDriveError(msg);
+      setDriveSyncState('error');
+      if (err instanceof Error && err.name === 'DriveAuthError') {
+        setDriveConnected(false);
+      }
+      throw err;
+    }
+  }, [applyDriveSnapshot, driveDbMeta]);
+
+  const disconnectGoogleDriveDb = useCallback(() => {
+    if (driveSaveTimerRef.current) clearTimeout(driveSaveTimerRef.current);
+    disconnectDriveSession();
+    setDriveConnected(false);
+    setDriveProfile(null);
+    setDriveSyncState('idle');
+    setDriveError(null);
   }, []);
 
   const handleSignIn = useCallback(async () => {
@@ -1486,6 +1757,16 @@ export function useInventoryStore() {
       clearAuthError,
       syncError,
       clearSyncError,
+      driveConnected,
+      driveProfile,
+      driveDbMeta,
+      driveSyncState,
+      driveError,
+      clearDriveError,
+      connectGoogleDriveDb,
+      saveGoogleDriveDbNow,
+      reloadFromGoogleDriveDb,
+      disconnectGoogleDriveDb,
       items,
       movements,
       collaborators,
@@ -1522,6 +1803,16 @@ export function useInventoryStore() {
       clearAuthError,
       syncError,
       clearSyncError,
+      driveConnected,
+      driveProfile,
+      driveDbMeta,
+      driveSyncState,
+      driveError,
+      clearDriveError,
+      connectGoogleDriveDb,
+      saveGoogleDriveDbNow,
+      reloadFromGoogleDriveDb,
+      disconnectGoogleDriveDb,
       items,
       movements,
       collaborators,
