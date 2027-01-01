@@ -115,14 +115,7 @@ type StatusFilter = 'ALL' | 'GOOD' | 'REORDER' | 'CA_EXPIRED';
 
 export default function App() {
   const {
-    user,
-    isCloudMode,
-    loadingCloud,
     syncingAction,
-    authError,
-    clearAuthError,
-    syncError,
-    clearSyncError,
     driveConnected,
     driveProfile,
     driveDbMeta,
@@ -137,8 +130,6 @@ export default function App() {
     movements,
     collaborators,
     fichasEpi,
-    handleSignIn,
-    handleSignOut,
     seedBaseCatalog,
     createItem,
     updateItem,
@@ -194,14 +185,13 @@ export default function App() {
   const [ocrInitialHint, setOcrInitialHint] = useState('');
   const [linkedDriveFile, setLinkedDriveFile] = useState<LinkedDriveFile | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [showAuthGuide, setShowAuthGuide] = useState(false);
-  const [domainCopied, setDomainCopied] = useState(false);
   const [confirmReloadDrive, setConfirmReloadDrive] = useState(false);
+  const [originCopied, setOriginCopied] = useState(false);
   const [policy, setPolicy] = useState<InventoryPolicyConfig>(() => loadPolicyConfig());
 
   useEffect(() => {
-    setLinkedDriveFile(loadSavedDriveLink(user?.uid || 'local-preview'));
-  }, [user?.uid]);
+    setLinkedDriveFile(loadSavedDriveLink('local-preview'));
+  }, []);
 
   useEffect(() => {
     try {
@@ -569,7 +559,7 @@ export default function App() {
         showToast('Arquivo binário ou codificação inválida. Salve a planilha como CSV (UTF-8).');
         return;
       }
-      const parsed = parseSpreadsheetCsvToItems(text, user?.uid || 'local-preview');
+      const parsed = parseSpreadsheetCsvToItems(text, 'local-preview');
       if (parsed.length === 0) {
         showToast('Nenhum registro válido encontrado no arquivo CSV.');
         return;
@@ -995,36 +985,6 @@ export default function App() {
                         </button>
                       </div>
                     </>
-                  ) : user ? (
-                    <>
-                      <div className="px-3.5 py-3 border-b border-slate-200 bg-slate-50/80 space-y-1.5">
-                        <div className="text-xs font-semibold text-slate-900 truncate">
-                          {user.displayName || 'Operador R2T'}
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate">
-                          {user.email}
-                        </div>
-                        <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 font-medium pt-0.5">
-                          <Cloud className="w-3.5 h-3.5 shrink-0" />
-                          <span>Nuvem sincronizada</span>
-                        </div>
-                      </div>
-                      <div className="p-1.5 space-y-0.5">
-                        <PWAInstallButton onAction={() => setAccountMenuOpen(false)} />
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setAccountMenuOpen(false);
-                            void handleSignOut();
-                          }}
-                          className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
-                        >
-                          <LogOut className="w-3.5 h-3.5 shrink-0" />
-                          <span>SAIR DA CONTA</span>
-                        </button>
-                      </div>
-                    </>
                   ) : (
                     <div className="p-3.5 space-y-2.5">
                       <p className="text-[11px] text-slate-600 leading-relaxed">
@@ -1389,38 +1349,6 @@ export default function App() {
                   />
                 </div>
               </>
-            ) : user ? (
-              <>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-slate-900 truncate">
-                      {user.displayName || 'Operador R2T'}
-                    </div>
-                    <div className="text-[11px] text-slate-500 truncate">
-                      {user.email}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleSignOut()}
-                    className="p-1.5 text-slate-500 hover:text-slate-900 border border-slate-200 bg-white cursor-pointer"
-                    title="Sair da conta"
-                    aria-label="Sair"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 font-medium">
-                  <Cloud className="w-3.5 h-3.5 shrink-0" />
-                  <span>Nuvem sincronizada</span>
-                </div>
-                <div className="pt-1 border-t border-slate-200">
-                  <PWAInstallButton
-                    className="border border-sky-200 bg-sky-50/70 justify-center"
-                    onAction={() => setMobileMenuOpen(false)}
-                  />
-                </div>
-              </>
             ) : (
               <div className="space-y-2">
                 <p className="text-[11px] text-slate-600 leading-relaxed">
@@ -1471,12 +1399,50 @@ export default function App() {
                 </div>
               </div>
               <div className="flex items-center flex-wrap gap-2 shrink-0">
+                {driveError.toLowerCase().includes('origin_mismatch') && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const origin =
+                          typeof window !== 'undefined' ? window.location.origin : '';
+                        if (!origin) return;
+                        void navigator.clipboard?.writeText(origin);
+                        setOriginCopied(true);
+                        showToast('Origem copiada para a área de transferência.');
+                        setTimeout(() => setOriginCopied(false), 2500);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium border border-red-300 bg-white text-red-900 hover:bg-red-100 cursor-pointer"
+                    >
+                      {originCopied ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-700" />
+                          <span>Origem copiada</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copiar origem</span>
+                        </>
+                      )}
+                    </button>
+                    <a
+                      href="https://console.cloud.google.com/apis/credentials"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold bg-red-700 text-white hover:bg-red-800 cursor-pointer"
+                    >
+                      <span>Abrir Google Cloud</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleConnectDriveDb()}
-                  className="px-3 py-1.5 text-[11px] font-semibold bg-red-700 text-white hover:bg-red-800 cursor-pointer"
+                  className="px-3 py-1.5 text-[11px] font-medium border border-red-300 bg-white text-red-900 hover:bg-red-100 cursor-pointer"
                 >
-                  Reconectar Google Drive
+                  Tentar novamente
                 </button>
                 <button
                   type="button"
@@ -1489,188 +1455,6 @@ export default function App() {
                   Fechar
                 </button>
               </div>
-            </div>
-          )}
-
-          {/* Auth Error Banner */}
-          {authError && !user && !driveConnected && (
-            <div
-              role="alert"
-              className="bg-red-50 border border-red-300 px-4 py-3 text-xs text-red-900 space-y-3 no-print"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <p className="font-semibold">Erro ao entrar com Google</p>
-                    <p className="mt-0.5 break-words text-red-800 leading-relaxed">
-                      {authError}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center flex-wrap gap-2 shrink-0">
-                  <a
-                    href="https://console.firebase.google.com/project/gen-lang-client-0432003682/appcheck/products"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold bg-red-700 text-white hover:bg-red-800 cursor-pointer"
-                  >
-                    <span>Abrir App Check</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => void handleSignIn()}
-                    className="px-3 py-1.5 text-[11px] font-medium border border-red-300 bg-white text-red-900 hover:bg-red-100 cursor-pointer"
-                  >
-                    Tentar novamente
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowAuthGuide((v) => !v)}
-                    aria-expanded={showAuthGuide}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium border border-red-300 bg-white text-red-900 hover:bg-red-100 cursor-pointer"
-                  >
-                    <span>Guia rápido</span>
-                    {showAuthGuide ? (
-                      <ChevronUp className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowAuthGuide(false);
-                      clearAuthError();
-                      showToast('Modo local ativo — você pode usar o sistema normalmente.');
-                    }}
-                    className="px-2.5 py-1.5 text-[11px] font-medium border border-red-300 bg-white text-red-800 hover:bg-red-100 cursor-pointer"
-                  >
-                    Fechar
-                  </button>
-                </div>
-              </div>
-
-              {showAuthGuide && (
-                <div className="border-t border-red-200 pt-3 space-y-2.5 text-[11px] text-red-950">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white border border-red-200 px-3 py-2">
-                    <div className="min-w-0">
-                      <span className="text-red-700 font-medium">Domínio atual: </span>
-                      <span className="font-mono font-semibold text-slate-900 break-all">
-                        {typeof window !== 'undefined' ? window.location.hostname : ''}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const host =
-                          typeof window !== 'undefined' ? window.location.hostname : '';
-                        if (!host) return;
-                        void navigator.clipboard?.writeText(host);
-                        setDomainCopied(true);
-                        showToast('Domínio copiado para a área de transferência.');
-                        setTimeout(() => setDomainCopied(false), 2500);
-                      }}
-                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 text-[11px] font-medium border border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-100 shrink-0 cursor-pointer"
-                    >
-                      {domainCopied ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-700" />
-                          <span>Copiado</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>Copiar domínio</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  <ol className="list-decimal list-inside space-y-1.5 text-red-900 leading-relaxed">
-                    <li>
-                      Abra{' '}
-                      <a
-                        href="https://console.firebase.google.com/project/gen-lang-client-0432003682/appcheck/products"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-semibold underline hover:text-red-700"
-                      >
-                        <span>Firebase Console &gt; App Check &gt; APIs</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>{' '}
-                      e clique em <strong>Cancelar imposição (Unenforce)</strong> em{' '}
-                      <strong>Authentication</strong> — isso libera o login Google imediatamente.
-                    </li>
-                    <li>
-                      Ou, se quiser manter o App Check ativado, registre o app Web com{' '}
-                      <strong>reCAPTCHA</strong> em App Check e informe a chave pública (Site Key) para ativarmos no app.
-                    </li>
-                    <li>
-                      Confirme também se o domínio acima está listado em{' '}
-                      <a
-                        href="https://console.firebase.google.com/project/gen-lang-client-0432003682/authentication/settings"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-semibold underline hover:text-red-700"
-                      >
-                        <span>Domínios autorizados</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>{' '}
-                      e permita pop-ups no navegador.
-                    </li>
-                  </ol>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Cloud Sync Error Banner */}
-          {syncError && (
-            <div
-              role="alert"
-              className="bg-red-50 border border-red-300 px-4 py-3 text-xs text-red-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print"
-            >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <p className="font-semibold">Erro de sincronização com a nuvem</p>
-                  <p className="mt-0.5 break-words text-red-800">{syncError}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={clearSyncError}
-                className="px-2.5 py-1 text-[11px] font-medium border border-red-300 bg-white text-red-800 hover:bg-red-100 shrink-0 cursor-pointer"
-              >
-                Fechar
-              </button>
-            </div>
-          )}
-
-          {/* Cloud Empty Prompt when signed in with 0 items */}
-          {isCloudMode && !loadingCloud && items.length === 0 && (
-            <div className="bg-white border border-sky-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Sincronizar Planilha R2T Feira de Santana na Nuvem
-                </h2>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Seu banco na nuvem ainda não possui equipamentos. Carregue os 79 itens da planilha oficial R2T-AMOX.FSA com um clique.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={syncingAction}
-                onClick={() => void handleSeedBaseCatalog()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-sky-700 text-white hover:bg-sky-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <FolderSync className="w-3.5 h-3.5" />
-                <span>
-                  {syncingAction ? 'Sincronizando...' : 'Carregar 79 Itens na Nuvem'}
-                </span>
-              </button>
             </div>
           )}
 
@@ -1994,7 +1778,7 @@ export default function App() {
                         />
                       )}
                     </button>
-                    {isCloudMode && items.length > 0 && items.length < 79 && (
+                    {items.length > 0 && items.length < 79 && (
                       <button
                         type="button"
                         disabled={syncingAction}
@@ -2034,7 +1818,7 @@ export default function App() {
 
               <SpreadsheetGrid
                 items={filteredAndSortedItems}
-                loading={loadingCloud}
+                loading={false}
                 sortField={sortField}
                 sortDirection={sortDirection}
                 onSort={handleSort}
@@ -2224,8 +2008,8 @@ export default function App() {
       <GoogleDriveModal
         isOpen={googleDriveModalOpen}
         onClose={() => setGoogleDriveModalOpen(false)}
-        userId={user?.uid || 'local-preview'}
-        userEmail={user?.email}
+        userId="local-preview"
+        userEmail={driveProfile?.email}
         items={getItemsInOriginalOrder(items.length > 0 ? items : INITIAL_R2T_ITEMS)}
         metricsByItemId={metricsByItemId}
         onImportItems={importItems}
