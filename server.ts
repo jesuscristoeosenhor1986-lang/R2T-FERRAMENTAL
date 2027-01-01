@@ -363,15 +363,46 @@ async function bootstrapServer() {
   });
 
   if (!IS_PROD) {
+    process.env.DISABLE_HMR = 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR !== 'true',
-        watch: process.env.DISABLE_HMR === 'true' ? null : {},
+        hmr: false,
+        ws: false,
+        watch: null,
       },
       appType: 'spa',
     });
+
+    // When HMR/WebSocket is disabled in preview middleware mode, prevent @vite/client
+    // from attempting a dead vite-hmr WebSocket connection while preserving all exports.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const patched = result.code
+          .replace(
+            /transport\.connect\(createHMRHandler\(handleMessage\)\);/,
+            '/* HMR WebSocket disabled in preview mode */'
+          )
+          .replace(
+            /await wsTransport\.disconnect\(\);/,
+            '/* HMR WebSocket disabled */'
+          )
+          .replace(
+            /wsTransport\.send\(data\);/,
+            '/* HMR WebSocket disabled */'
+          );
+        res.type('application/javascript').send(patched);
+      } catch {
+        next();
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');

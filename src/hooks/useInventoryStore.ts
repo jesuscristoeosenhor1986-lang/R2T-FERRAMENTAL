@@ -20,6 +20,7 @@ import {
   OperationType,
   auth,
   db,
+  formatFirebaseAuthError,
   handleFirestoreError,
   clearGoogleAccessToken,
   signInWithGoogle,
@@ -339,13 +340,16 @@ export function useInventoryStore() {
   const collaborators = isCloudMode ? cloudCollaborators : localCollaborators;
   const fichasEpi = isCloudMode ? cloudFichasEpi : localFichasEpi;
 
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
+
   const handleSignIn = useCallback(async () => {
     setAuthError(null);
     try {
       await signInWithGoogle();
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Falha ao autenticar com o Google.';
-      setAuthError(msg);
+      setAuthError(formatFirebaseAuthError(error));
     }
   }, []);
 
@@ -1479,6 +1483,7 @@ export function useInventoryStore() {
       loadingCloud,
       syncingAction,
       authError,
+      clearAuthError,
       syncError,
       clearSyncError,
       items,
@@ -1514,6 +1519,7 @@ export function useInventoryStore() {
       loadingCloud,
       syncingAction,
       authError,
+      clearAuthError,
       syncError,
       clearSyncError,
       items,

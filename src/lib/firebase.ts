@@ -23,9 +23,12 @@ export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
 ] as const;
 
-const googleProvider = new GoogleAuthProvider();
-WORKSPACE_SCOPES.forEach((scope) => googleProvider.addScope(scope));
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+const basicGoogleProvider = new GoogleAuthProvider();
+basicGoogleProvider.setCustomParameters({ prompt: 'select_account' });
+
+const workspaceGoogleProvider = new GoogleAuthProvider();
+WORKSPACE_SCOPES.forEach((scope) => workspaceGoogleProvider.addScope(scope));
+workspaceGoogleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // In-memory cache ONLY (never persisted to localStorage or sessionStorage)
 let cachedAccessToken: string | null = null;
@@ -38,28 +41,72 @@ export function clearGoogleAccessToken(): void {
   cachedAccessToken = null;
 }
 
+export function formatFirebaseAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const host =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : '';
+
+  switch (code) {
+    case 'auth/internal-error':
+      return 'Erro interno ao autenticar com o Google (auth/internal-error). O Firebase Authentication deste projeto está exigindo um token do Firebase App Check, mas o aplicativo ainda não possui chave reCAPTCHA configurada. Desative a imposição do App Check para Authentication no Firebase Console (ou configure a chave reCAPTCHA).';
+    case 'auth/unauthorized-domain':
+      return host
+        ? `O domínio "${host}" não está autorizado no Firebase Authentication. Adicione-o em Authentication > Settings > Domínios autorizados.`
+        : 'Este domínio não está autorizado no Firebase Authentication.';
+    case 'auth/popup-blocked':
+      return 'O navegador bloqueou a janela de login do Google. Permita pop-ups para este site e tente novamente.';
+    case 'auth/popup-closed-by-user':
+      return 'Janela de login fechada antes de concluir a autenticação.';
+    case 'auth/cancelled-popup-request':
+      return 'Solicitação de login cancelada porque outra janela de autenticação foi aberta.';
+    case 'auth/network-request-failed':
+      return 'Sem conexão com o servidor de autenticação. Verifique sua internet e tente novamente.';
+    case 'auth/operation-not-allowed':
+      return 'O login com Google não está ativado neste projeto Firebase.';
+    case 'auth/web-storage-unsupported':
+      return 'Armazenamento do navegador bloqueado ou incompatível. Ative cookies/armazenamento local e tente novamente.';
+    default:
+      if (error instanceof Error && error.message) {
+        if (error.message.includes('auth/internal-error')) {
+          return 'Erro interno ao autenticar com o Google (auth/internal-error). O Firebase Authentication deste projeto está exigindo um token do Firebase App Check, mas o aplicativo ainda não possui chave reCAPTCHA configurada. Desative a imposição do App Check para Authentication no Firebase Console (ou configure a chave reCAPTCHA).';
+        }
+        return error.message;
+      }
+      return 'Falha ao autenticar com o Google.';
+  }
+}
+
 export async function requestGoogleWorkspaceToken(): Promise<{
   user: import('firebase/auth').User;
   accessToken: string;
 }> {
-  const result = await signInWithPopup(auth, googleProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (!credential?.accessToken) {
-    throw new Error(
-      'Não foi possível obter autorização de acesso ao Google Drive. Permita pop-ups e tente novamente.'
-    );
+  try {
+    const result = await signInWithPopup(auth, workspaceGoogleProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error(
+        'Não foi possível obter autorização de acesso ao Google Drive. Permita pop-ups e tente novamente.'
+      );
+    }
+    cachedAccessToken = credential.accessToken;
+    return { user: result.user, accessToken: credential.accessToken };
+  } catch (error) {
+    throw new Error(formatFirebaseAuthError(error));
   }
-  cachedAccessToken = credential.accessToken;
-  return { user: result.user, accessToken: credential.accessToken };
 }
 
 export async function signInWithGoogle() {
-  const result = await signInWithPopup(auth, googleProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (credential?.accessToken) {
-    cachedAccessToken = credential.accessToken;
+  try {
+    const result = await signInWithPopup(auth, basicGoogleProvider);
+    return result;
+  } catch (error) {
+    throw new Error(formatFirebaseAuthError(error));
   }
-  return result;
 }
 
 export async function signOutUser() {

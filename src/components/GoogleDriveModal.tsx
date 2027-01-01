@@ -18,6 +18,7 @@ import { EquipmentItem } from '../types/inventory';
 import { ItemReplenishmentMetric } from '../utils/inventoryMetrics';
 import {
   clearGoogleAccessToken,
+  formatFirebaseAuthError,
   getGoogleAccessToken,
   requestGoogleWorkspaceToken,
 } from '../lib/firebase';
@@ -149,11 +150,7 @@ export function GoogleDriveModal({
       onToast('Google Drive conectado com sucesso.');
       await refreshFiles(token);
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível conectar ao Google Drive. Permita pop-ups e tente novamente.';
-      setErrorMessage(msg);
+      setErrorMessage(formatFirebaseAuthError(err));
     } finally {
       setBusyAction(null);
     }

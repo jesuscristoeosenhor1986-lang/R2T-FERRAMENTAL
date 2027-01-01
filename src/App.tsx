@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown,
   AlertTriangle,
   ArrowRightLeft,
+  Check,
+  ChevronDown,
+  ChevronUp,
   Cloud,
+  Copy,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   FolderSync,
@@ -113,6 +117,7 @@ export default function App() {
     loadingCloud,
     syncingAction,
     authError,
+    clearAuthError,
     syncError,
     clearSyncError,
     items,
@@ -176,6 +181,8 @@ export default function App() {
   const [ocrInitialHint, setOcrInitialHint] = useState('');
   const [linkedDriveFile, setLinkedDriveFile] = useState<LinkedDriveFile | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [showAuthGuide, setShowAuthGuide] = useState(false);
+  const [domainCopied, setDomainCopied] = useState(false);
   const [policy, setPolicy] = useState<InventoryPolicyConfig>(() => loadPolicyConfig());
 
   useEffect(() => {
@@ -866,7 +873,9 @@ export default function App() {
                         <PWAInstallButton onAction={() => setAccountMenuOpen(false)} />
                       </div>
                       {authError && (
-                        <p className="text-[11px] text-red-700">{authError}</p>
+                        <p className="text-[11px] text-red-700 leading-relaxed break-words">
+                          {authError}
+                        </p>
                       )}
                     </div>
                   )}
@@ -1168,7 +1177,9 @@ export default function App() {
                   <span>Entrar com Google</span>
                 </button>
                 {authError && (
-                  <p className="text-[11px] text-red-700">{authError}</p>
+                  <p className="text-[11px] text-red-700 leading-relaxed break-words">
+                    {authError}
+                  </p>
                 )}
               </div>
             )}
@@ -1177,6 +1188,140 @@ export default function App() {
 
         {/* Main Workspace Content */}
         <main className="flex-1 min-w-0 p-4 lg:p-6 space-y-5">
+          {/* Auth Error Banner */}
+          {authError && !user && (
+            <div
+              role="alert"
+              className="bg-red-50 border border-red-300 px-4 py-3 text-xs text-red-900 space-y-3 no-print"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="font-semibold">Erro ao entrar com Google</p>
+                    <p className="mt-0.5 break-words text-red-800 leading-relaxed">
+                      {authError}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center flex-wrap gap-2 shrink-0">
+                  <a
+                    href="https://console.firebase.google.com/project/gen-lang-client-0432003682/appcheck/products"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold bg-red-700 text-white hover:bg-red-800 cursor-pointer"
+                  >
+                    <span>Abrir App Check</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleSignIn()}
+                    className="px-3 py-1.5 text-[11px] font-medium border border-red-300 bg-white text-red-900 hover:bg-red-100 cursor-pointer"
+                  >
+                    Tentar novamente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAuthGuide((v) => !v)}
+                    aria-expanded={showAuthGuide}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium border border-red-300 bg-white text-red-900 hover:bg-red-100 cursor-pointer"
+                  >
+                    <span>Guia rápido</span>
+                    {showAuthGuide ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAuthGuide(false);
+                      clearAuthError();
+                      showToast('Modo local ativo — você pode usar o sistema normalmente.');
+                    }}
+                    className="px-2.5 py-1.5 text-[11px] font-medium border border-red-300 bg-white text-red-800 hover:bg-red-100 cursor-pointer"
+                  >
+                    Fechar
+                  </button>
+                </div>
+              </div>
+
+              {showAuthGuide && (
+                <div className="border-t border-red-200 pt-3 space-y-2.5 text-[11px] text-red-950">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white border border-red-200 px-3 py-2">
+                    <div className="min-w-0">
+                      <span className="text-red-700 font-medium">Domínio atual: </span>
+                      <span className="font-mono font-semibold text-slate-900 break-all">
+                        {typeof window !== 'undefined' ? window.location.hostname : ''}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const host =
+                          typeof window !== 'undefined' ? window.location.hostname : '';
+                        if (!host) return;
+                        void navigator.clipboard?.writeText(host);
+                        setDomainCopied(true);
+                        showToast('Domínio copiado para a área de transferência.');
+                        setTimeout(() => setDomainCopied(false), 2500);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 text-[11px] font-medium border border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-100 shrink-0 cursor-pointer"
+                    >
+                      {domainCopied ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-700" />
+                          <span>Copiado</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copiar domínio</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <ol className="list-decimal list-inside space-y-1.5 text-red-900 leading-relaxed">
+                    <li>
+                      Abra{' '}
+                      <a
+                        href="https://console.firebase.google.com/project/gen-lang-client-0432003682/appcheck/products"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold underline hover:text-red-700"
+                      >
+                        <span>Firebase Console &gt; App Check &gt; APIs</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>{' '}
+                      e clique em <strong>Cancelar imposição (Unenforce)</strong> em{' '}
+                      <strong>Authentication</strong> — isso libera o login Google imediatamente.
+                    </li>
+                    <li>
+                      Ou, se quiser manter o App Check ativado, registre o app Web com{' '}
+                      <strong>reCAPTCHA</strong> em App Check e informe a chave pública (Site Key) para ativarmos no app.
+                    </li>
+                    <li>
+                      Confirme também se o domínio acima está listado em{' '}
+                      <a
+                        href="https://console.firebase.google.com/project/gen-lang-client-0432003682/authentication/settings"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold underline hover:text-red-700"
+                      >
+                        <span>Domínios autorizados</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>{' '}
+                      e permita pop-ups no navegador.
+                    </li>
+                  </ol>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Cloud Sync Error Banner */}
           {syncError && (
             <div
