@@ -59,10 +59,16 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { ScannerModal } from './components/ScannerModal';
 import { ProductOcrModal } from './components/ProductOcrModal';
 import { R2Logo } from './components/R2Logo';
-import { LinkedDriveFile, loadSavedDriveLink } from './utils/googleDrive';
+import {
+  LinkedDriveFile,
+  listAppDriveFiles,
+  loadSavedDriveLink,
+  saveDriveLink,
+} from './utils/googleDrive';
 import {
   DriveDatabaseSnapshot,
   DriveProjectDeletedError,
+  getActiveDriveToken,
   getCurrentHostname,
   getFirebaseAuthSettingsUrl,
   isDeletedProjectMessage,
@@ -300,6 +306,29 @@ export default function App() {
       const result = await connectGoogleDriveDb();
       setAccountMenuOpen(false);
       setMobileMenuOpen(false);
+      if (!linkedDriveFile) {
+        const token = getActiveDriveToken();
+        if (token) {
+          try {
+            const files = await listAppDriveFiles(token);
+            const firstSheet =
+              files.find((f) => f.kind === 'gsheet') || files[0] || null;
+            if (firstSheet) {
+              const autoLinked: LinkedDriveFile = {
+                id: firstSheet.id,
+                name: firstSheet.name,
+                webViewLink: firstSheet.webViewLink,
+                kind: firstSheet.kind,
+                lastSyncedAt: firstSheet.modifiedTime,
+              };
+              setLinkedDriveFile(autoLinked);
+              saveDriveLink('local-preview', autoLinked);
+            }
+          } catch {
+            // non-fatal read-only lookup
+          }
+        }
+      }
       if (result.created) {
         showToast(
           `Banco criado no Google Drive (${result.itemCount} itens salvos em r2t-almoxarifado-db.json).`
@@ -1079,18 +1108,31 @@ export default function App() {
                           </div>
                         </div>
                       )}
-                      {driveDbMeta?.webViewLink && (
+                      {linkedDriveFile?.webViewLink ? (
                         <a
-                          href={driveDbMeta.webViewLink}
+                          href={linkedDriveFile.webViewLink}
                           target="_blank"
                           rel="noopener noreferrer"
                           role="menuitem"
                           onClick={() => setAccountMenuOpen(false)}
                           className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
                         >
-                          <ExternalLink className="w-3.5 h-3.5 shrink-0 text-slate-500" />
-                          <span>ABRIR ARQUIVO NO DRIVE</span>
+                          <FileSpreadsheet className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
+                          <span>ABRIR PLANILHA NO DRIVE</span>
                         </a>
+                      ) : (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            setGoogleDriveModalOpen(true);
+                          }}
+                          className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
+                          <span>ABRIR PLANILHA NO DRIVE</span>
+                        </button>
                       )}
                       <button
                         type="button"
