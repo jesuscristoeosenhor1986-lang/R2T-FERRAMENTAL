@@ -19,7 +19,12 @@ import {
 } from './googleAuth';
 
 export { requestDriveAccessToken, requestDriveAccessTokenWithProfile };
-export { isGoogleDriveConfigured } from './googleAuth';
+export {
+  getCurrentHostname,
+  getFirebaseAuthSettingsUrl,
+  isGoogleDriveConfigured,
+  isUnauthorizedDomainMessage,
+} from './googleAuth';
 
 export const DRIVE_DB_FILENAME = 'r2t-almoxarifado-db.json';
 const DRIVE_DB_META_KEY = 'r2t_drive_db_meta_v1';

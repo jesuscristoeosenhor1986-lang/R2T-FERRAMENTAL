@@ -92,6 +92,37 @@ function createWorkspaceProvider(
   return provider;
 }
 
+export function getCurrentHostname(): string {
+  if (typeof window === 'undefined' || !window.location?.hostname) {
+    return '';
+  }
+  return window.location.hostname.trim();
+}
+
+export function getFirebaseAuthSettingsUrl(): string {
+  const projectId =
+    typeof firebaseConfig.projectId === 'string' && firebaseConfig.projectId.trim()
+      ? firebaseConfig.projectId.trim()
+      : '';
+  return projectId
+    ? `https://console.firebase.google.com/project/${encodeURIComponent(
+        projectId
+      )}/authentication/settings`
+    : 'https://console.firebase.google.com/';
+}
+
+export function isUnauthorizedDomainMessage(message?: string | null): boolean {
+  if (!message) return false;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('não está autorizado') ||
+    lower.includes('nao esta autorizado') ||
+    lower.includes('unauthorized-domain') ||
+    lower.includes('domínios autorizados') ||
+    lower.includes('authorized domains')
+  );
+}
+
 function formatGoogleAuthError(err: unknown): string {
   const code =
     typeof err === 'object' && err !== null && 'code' in err
@@ -112,13 +143,10 @@ function formatGoogleAuthError(err: unknown): string {
     return 'O navegador bloqueou a janela de login do Google. Permita pop-ups e tente novamente.';
   }
   if (code === 'auth/unauthorized-domain') {
-    const host =
-      typeof window !== 'undefined' && window.location?.hostname
-        ? window.location.hostname
-        : '';
+    const host = getCurrentHostname();
     return host
-      ? `Domínio "${host}" não está autorizado para login Google neste projeto.`
-      : 'Este domínio não está autorizado para login Google.';
+      ? `Domínio "${host}" não está autorizado para login Google neste projeto. Adicione-o em Domínios autorizados no Firebase Console (sem https:// e sem / no final).`
+      : 'Este domínio não está autorizado para login Google. Adicione-o em Domínios autorizados no Firebase Console (sem https:// e sem / no final).';
   }
   if (code === 'auth/operation-not-allowed') {
     return 'O login com Google não está ativado no projeto Firebase.';

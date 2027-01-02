@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   CloudUpload,
+  Copy,
   Download,
   ExternalLink,
   FileSpreadsheet,
@@ -18,8 +20,11 @@ import { EquipmentItem } from '../types/inventory';
 import { ItemReplenishmentMetric } from '../utils/inventoryMetrics';
 import {
   clearGoogleAccessToken,
+  getCurrentHostname,
+  getFirebaseAuthSettingsUrl,
   getGoogleAccessToken,
   isGoogleDriveConfigured,
+  isUnauthorizedDomainMessage,
   requestDriveAccessToken,
 } from '../utils/googleAuth';
 import {
@@ -83,6 +88,7 @@ export function GoogleDriveModal({
   );
   const [linkInput, setLinkInput] = useState('');
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  const [domainCopied, setDomainCopied] = useState(false);
 
   useEffect(() => {
     setLinkedFile(loadSavedDriveLink(userId));
@@ -375,10 +381,51 @@ export function GoogleDriveModal({
           {errorMessage && (
             <div
               role="alert"
-              className="bg-red-50 border border-red-300 px-3.5 py-2.5 text-xs text-red-900 flex items-start gap-2"
+              className="bg-red-50 border border-red-300 px-3.5 py-2.5 text-xs text-red-900 space-y-2.5"
             >
-              <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
-              <div className="min-w-0 flex-1 break-words">{errorMessage}</div>
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 break-words leading-relaxed">
+                  {errorMessage}
+                </div>
+              </div>
+              {isUnauthorizedDomainMessage(errorMessage) && (
+                <div className="flex flex-wrap items-center gap-2 pl-6">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const host = getCurrentHostname();
+                      if (!host) return;
+                      void navigator.clipboard?.writeText(host);
+                      setDomainCopied(true);
+                      onToast('Domínio copiado (sem https:// e sem /).');
+                      setTimeout(() => setDomainCopied(false), 2500);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium border border-red-300 bg-white text-red-900 hover:bg-red-100 cursor-pointer"
+                  >
+                    {domainCopied ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-700" />
+                        <span>Domínio copiado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copiar domínio</span>
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={getFirebaseAuthSettingsUrl()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold bg-red-700 text-white hover:bg-red-800 cursor-pointer"
+                  >
+                    <span>Abrir Firebase</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              )}
             </div>
           )}
 

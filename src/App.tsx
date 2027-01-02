@@ -63,7 +63,10 @@ import { LinkedDriveFile, loadSavedDriveLink } from './utils/googleDrive';
 import {
   DriveDatabaseSnapshot,
   DriveProjectDeletedError,
+  getCurrentHostname,
+  getFirebaseAuthSettingsUrl,
   isDeletedProjectMessage,
+  isUnauthorizedDomainMessage,
   parseDatabaseBackupJson,
 } from './utils/googleDriveDb';
 import {
@@ -197,6 +200,7 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [confirmReloadDrive, setConfirmReloadDrive] = useState(false);
   const [originCopied, setOriginCopied] = useState(false);
+  const [domainCopied, setDomainCopied] = useState(false);
   const [pendingBackupRestore, setPendingBackupRestore] = useState<{
     fileName: string;
     snapshot: DriveDatabaseSnapshot;
@@ -1551,6 +1555,43 @@ export default function App() {
                 </div>
               </div>
               <div className="flex items-center flex-wrap gap-2 shrink-0">
+                {isUnauthorizedDomainMessage(driveError) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const host = getCurrentHostname();
+                        if (!host) return;
+                        void navigator.clipboard?.writeText(host);
+                        setDomainCopied(true);
+                        showToast('Domínio copiado (sem https:// e sem /).');
+                        setTimeout(() => setDomainCopied(false), 2500);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium border border-red-300 bg-white text-red-900 hover:bg-red-100 cursor-pointer"
+                    >
+                      {domainCopied ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-700" />
+                          <span>Domínio copiado</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copiar domínio</span>
+                        </>
+                      )}
+                    </button>
+                    <a
+                      href={getFirebaseAuthSettingsUrl()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold bg-red-700 text-white hover:bg-red-800 cursor-pointer"
+                    >
+                      <span>Abrir Firebase</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </>
+                )}
                 {driveError.toLowerCase().includes('origin_mismatch') && (
                   <>
                     <button
