@@ -1,4 +1,12 @@
 import { EquipmentFormValues, EquipmentItem, InventoryCategory } from '../types/inventory';
+import {
+  analyzeProductImageWithFirebaseAi,
+  isFirebaseAiLogicConfigured,
+  isFirebaseAiLogicSetupError,
+} from './firebaseAiOcr';
+import { suggestNextCodeForCategory } from './inventoryHelpers';
+
+export { suggestNextCodeForCategory, isFirebaseAiLogicSetupError };
 
 export type OcrConfidence = 'ALTA' | 'MEDIA' | 'BAIXA';
 
@@ -15,40 +23,6 @@ export interface ProductOcrResult {
   textoBruto: string;
   confianca: OcrConfidence;
   resumoIdentificacao: string;
-}
-
-const CATEGORY_CODE_PREFIX: Record<Exclude<InventoryCategory, 'TODOS'>, string> = {
-  EPI: 'EPI',
-  EPC: 'EPC',
-  CALCADOS: 'BOT',
-  FERRAMENTAL: 'FED',
-  ESCADAS: 'ECD',
-  IDENTIFICACAO: 'LOG',
-};
-
-/**
- * Generates the next sequential R2T-style ID_CODIGO for the detected category
- * without colliding with any existing catalog item.
- */
-export function suggestNextCodeForCategory(
-  category: Exclude<InventoryCategory, 'TODOS'>,
-  existingItems: EquipmentItem[]
-): string {
-  const prefix = CATEGORY_CODE_PREFIX[category] || 'FED';
-  let maxNumber = 0;
-
-  for (const item of existingItems) {
-    const code = item.idCodigo.trim().toUpperCase();
-    if (!code.startsWith(prefix)) continue;
-    const match = new RegExp(`^${prefix}(\\d+)$`).exec(code);
-    if (match) {
-      const n = Number(match[1]);
-      if (Number.isFinite(n) && n > maxNumber) maxNumber = n;
-    }
-  }
-
-  const next = maxNumber + 1;
-  return `${prefix}${String(next).padStart(3, '0')}`;
 }
 
 /**
@@ -160,7 +134,7 @@ export async function compressImageForOcr(
   }
 }
 
-export async function analyzeProductImageOcr(params: {
+async function analyzeProductImageServerFallback(params: {
   imageBase64: string;
   mimeType: string;
   hint?: string;
@@ -184,17 +158,77 @@ export async function analyzeProductImageOcr(params: {
 
   if (!response.ok) {
     const errMsg =
-      payload && typeof payload === 'object' && 'error' in payload && typeof (payload as { error: unknown }).error === 'string'
+      payload &&
+      typeof payload === 'object' &&
+      'error' in payload &&
+      typeof (payload as { error: unknown }).error === 'string'
         ? (payload as { error: string }).error
         : `Erro HTTP ${response.status} ao analisar a imagem.`;
-    throw new Error(errMsg);
+    throw Object.assign(new Error(errMsg), {
+      httpStatus: response.status,
+      hasServerJson: Boolean(payload),
+    });
   }
 
   if (!payload || typeof payload !== 'object') {
-    throw new Error('Resposta inválida do servidor de OCR.');
+    throw Object.assign(new Error('Resposta inválida do servidor de OCR.'), {
+      httpStatus: response.status,
+      hasServerJson: false,
+    });
   }
 
   return payload as ProductOcrResult;
+}
+
+/**
+ * Executes product OCR using Firebase AI Logic first (no API key or login required,
+ * works directly on static hosts such as Vercel), with transparent fallback to
+ * the backend /api/ocr-product route when available.
+ */
+export async function analyzeProductImageOcr(params: {
+  imageBase64: string;
+  mimeType: string;
+  hint?: string;
+}): Promise<ProductOcrResult> {
+  let firebaseError: Error | null = null;
+
+  if (isFirebaseAiLogicConfigured()) {
+    try {
+      return await analyzeProductImageWithFirebaseAi(params);
+    } catch (err) {
+      firebaseError =
+        err instanceof Error
+          ? err
+          : new Error('Falha ao consultar o Firebase AI Logic.');
+    }
+  }
+
+  try {
+    return await analyzeProductImageServerFallback(params);
+  } catch (serverErr) {
+    const hasServerJson =
+      typeof serverErr === 'object' &&
+      serverErr !== null &&
+      'hasServerJson' in serverErr &&
+      Boolean((serverErr as { hasServerJson?: boolean }).hasServerJson);
+    const httpStatus =
+      typeof serverErr === 'object' &&
+      serverErr !== null &&
+      'httpStatus' in serverErr
+        ? Number((serverErr as { httpStatus?: number }).httpStatus)
+        : 0;
+
+    // On static hosts (e.g. Vercel), /api/ocr-product returns 404/405 HTML without JSON.
+    // Surface the actionable Firebase AI Logic message first so the user knows how to resolve it.
+    if (firebaseError && (!hasServerJson || httpStatus === 404 || httpStatus === 405)) {
+      throw firebaseError;
+    }
+
+    if (serverErr instanceof Error) {
+      throw serverErr;
+    }
+    throw firebaseError || new Error('Não foi possível analisar a imagem no momento.');
+  }
 }
 
 export interface OcrFieldSelection {

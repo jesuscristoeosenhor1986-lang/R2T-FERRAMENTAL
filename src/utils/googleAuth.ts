@@ -55,18 +55,23 @@ export function isGoogleDriveConfigured(): boolean {
   );
 }
 
-function getWorkspaceAuth(): Auth {
+export function getFirebaseApp(): FirebaseApp {
   if (!isGoogleDriveConfigured()) {
     throw new Error(
-      'Configuração do Google Drive indisponível. Verifique firebase-applet-config.json.'
+      'Configuração do projeto Firebase indisponível. Verifique firebase-applet-config.json.'
     );
   }
   if (!firebaseAppInstance) {
     firebaseAppInstance =
       getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
   }
+  return firebaseAppInstance;
+}
+
+function getWorkspaceAuth(): Auth {
+  const app = getFirebaseApp();
   if (!firebaseAuthInstance) {
-    firebaseAuthInstance = getAuth(firebaseAppInstance);
+    firebaseAuthInstance = getAuth(app);
   }
   if (!authListenerInitialized) {
     authListenerInitialized = true;
@@ -108,6 +113,18 @@ export function getFirebaseAuthSettingsUrl(): string {
     ? `https://console.firebase.google.com/project/${encodeURIComponent(
         projectId
       )}/authentication/settings`
+    : 'https://console.firebase.google.com/';
+}
+
+export function getFirebaseAiLogicUrl(): string {
+  const projectId =
+    typeof firebaseConfig.projectId === 'string' && firebaseConfig.projectId.trim()
+      ? firebaseConfig.projectId.trim()
+      : '';
+  return projectId
+    ? `https://console.firebase.google.com/project/${encodeURIComponent(
+        projectId
+      )}/ailogic`
     : 'https://console.firebase.google.com/';
 }
 

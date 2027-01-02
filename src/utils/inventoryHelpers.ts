@@ -45,6 +45,30 @@ export function getItemCategory(idCodigo: string, descricao = ''): InventoryCate
   return 'FERRAMENTAL';
 }
 
+export type StockItemCategory = Exclude<InventoryCategory, 'TODOS'>;
+
+export const CATEGORY_CODE_PREFIX: Record<StockItemCategory, string> = {
+  EPI: 'EPI',
+  EPC: 'EPC',
+  CALCADOS: 'BOT',
+  FERRAMENTAL: 'FED',
+  ESCADAS: 'ECD',
+  IDENTIFICACAO: 'LOG',
+};
+
+export const CATEGORY_PREFIX_OPTIONS: Array<{
+  category: StockItemCategory;
+  prefix: string;
+  label: string;
+}> = [
+  { category: 'EPI', prefix: 'EPI', label: 'EPI (EPI)' },
+  { category: 'EPC', prefix: 'EPC', label: 'EPC (EPC)' },
+  { category: 'CALCADOS', prefix: 'BOT', label: 'Calçados (BOT)' },
+  { category: 'FERRAMENTAL', prefix: 'FED', label: 'Ferramental (FED)' },
+  { category: 'ESCADAS', prefix: 'ECD', label: 'Escadas (ECD)' },
+  { category: 'IDENTIFICACAO', prefix: 'LOG', label: 'Identificação (LOG)' },
+];
+
 export const CATEGORY_LABELS: Record<InventoryCategory, string> = {
   TODOS: 'Todos os Itens',
   EPI: 'EPIs (Proteção Individual)',
@@ -54,6 +78,63 @@ export const CATEGORY_LABELS: Record<InventoryCategory, string> = {
   ESCADAS: 'Escadas & Sinalização',
   IDENTIFICACAO: 'Logotipos & Identificação',
 };
+
+/**
+ * Checks whether an internal item code (ID_CODIGO) already exists in the inventory
+ * (case-insensitive), optionally ignoring the currently edited item.
+ */
+export function findDuplicateCodeItem(
+  code: string,
+  existingItems: EquipmentItem[],
+  ignoreItemId?: string
+): EquipmentItem | null {
+  const normalized = sanitizeCode(code);
+  if (!normalized) return null;
+  return (
+    existingItems.find(
+      (item) =>
+        item.id !== ignoreItemId &&
+        sanitizeCode(item.idCodigo) === normalized
+    ) || null
+  );
+}
+
+/**
+ * Generates the next sequential, guaranteed-unique internal code (ID_CODIGO)
+ * for the target category using the R2T-AMOX.FSA prefix standard.
+ */
+export function suggestNextCodeForCategory(
+  category: StockItemCategory,
+  existingItems: EquipmentItem[],
+  ignoreItemId?: string
+): string {
+  const prefix = CATEGORY_CODE_PREFIX[category] || 'FED';
+  const usedCodes = new Set<string>();
+  let maxNumber = 0;
+
+  for (const item of existingItems) {
+    if (ignoreItemId && item.id === ignoreItemId) continue;
+    const code = sanitizeCode(item.idCodigo);
+    if (!code) continue;
+    usedCodes.add(code);
+    if (!code.startsWith(prefix)) continue;
+    const match = new RegExp(`^${prefix}(\\d+)$`).exec(code);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxNumber) {
+        maxNumber = n;
+      }
+    }
+  }
+
+  let next = maxNumber + 1;
+  let candidate = `${prefix}${String(next).padStart(3, '0')}`;
+  while (usedCodes.has(candidate)) {
+    next += 1;
+    candidate = `${prefix}${String(next).padStart(3, '0')}`;
+  }
+  return candidate;
+}
 
 export function parseBrDate(dateStr: string): Date | null {
   const trimmed = dateStr.trim();

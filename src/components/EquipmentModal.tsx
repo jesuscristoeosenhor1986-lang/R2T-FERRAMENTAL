@@ -1,7 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { ScanText, Sparkles, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, RefreshCw, ScanText, Sparkles, Trash2, X } from 'lucide-react';
 import { EquipmentFormValues, EquipmentItem, FIELD_LIMITS } from '../types/inventory';
-import { buildQrUrl, validateEquipmentForm } from '../utils/inventoryHelpers';
+import {
+  CATEGORY_PREFIX_OPTIONS,
+  StockItemCategory,
+  buildQrUrl,
+  findDuplicateCodeItem,
+  getItemCategory,
+  suggestNextCodeForCategory,
+  validateEquipmentForm,
+} from '../utils/inventoryHelpers';
 import { ProductOcrModal } from './ProductOcrModal';
 
 interface EquipmentModalProps {
@@ -40,11 +48,15 @@ export function EquipmentModal({
   onToast,
 }: EquipmentModalProps) {
   const [form, setForm] = useState<EquipmentFormValues>(EMPTY_FORM);
+  const [codeCategory, setCodeCategory] = useState<StockItemCategory>('EPI');
+  const [codeEditedManually, setCodeEditedManually] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [ocrOpen, setOcrOpen] = useState(false);
   const [ocrApplied, setOcrApplied] = useState(false);
+  const itemsRef = React.useRef(items);
+  itemsRef.current = items;
 
   useEffect(() => {
     if (!isOpen) {
@@ -52,10 +64,14 @@ export function EquipmentModal({
       setOcrApplied(false);
       return;
     }
+    const currentItems = itemsRef.current;
     setError(null);
     setConfirmDelete(false);
     setOcrOpen(false);
     if (editingItem) {
+      const existingCat = getItemCategory(editingItem.idCodigo, editingItem.descricao);
+      setCodeCategory(existingCat === 'TODOS' ? 'FERRAMENTAL' : existingCat);
+      setCodeEditedManually(true);
       setForm({
         idEquipamento: editingItem.idEquipamento,
         idCodigo: editingItem.idCodigo,
@@ -71,24 +87,65 @@ export function EquipmentModal({
       });
       setOcrApplied(false);
     } else if (initialPrefill && Object.keys(initialPrefill).length > 0) {
+      const inferredRaw = getItemCategory(
+        initialPrefill.idCodigo || '',
+        initialPrefill.descricao || ''
+      );
+      const inferredCat: StockItemCategory =
+        inferredRaw === 'TODOS' ? 'EPI' : inferredRaw;
+      const autoCode =
+        initialPrefill.idCodigo && initialPrefill.idCodigo.trim()
+          ? initialPrefill.idCodigo.trim().toUpperCase()
+          : suggestNextCodeForCategory(inferredCat, currentItems);
+      setCodeCategory(inferredCat);
+      setCodeEditedManually(false);
       setForm({
         ...EMPTY_FORM,
         ...initialPrefill,
+        idCodigo: autoCode,
       });
       setOcrApplied(true);
     } else {
-      setForm(EMPTY_FORM);
+      const defaultCat: StockItemCategory = 'EPI';
+      setCodeCategory(defaultCat);
+      setCodeEditedManually(false);
+      setForm({
+        ...EMPTY_FORM,
+        idCodigo: suggestNextCodeForCategory(defaultCat, currentItems),
+      });
       setOcrApplied(false);
     }
   }, [isOpen, editingItem, initialPrefill]);
 
+  const duplicateItem = useMemo(
+    () => findDuplicateCodeItem(form.idCodigo, items, editingItem?.id),
+    [form.idCodigo, items, editingItem?.id]
+  );
+
   if (!isOpen) return null;
+
+  const handleGenerateNextCode = (targetCategory: StockItemCategory = codeCategory) => {
+    const nextCode = suggestNextCodeForCategory(targetCategory, items, editingItem?.id);
+    setCodeCategory(targetCategory);
+    setCodeEditedManually(false);
+    setForm((prev) => ({
+      ...prev,
+      idCodigo: nextCode,
+    }));
+    setError(null);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const validationError = validateEquipmentForm(form);
     if (validationError) {
       setError(validationError);
+      return;
+    }
+    if (duplicateItem) {
+      setError(
+        `O código interno "${form.idCodigo.trim().toUpperCase()}" já pertence ao item "${duplicateItem.descricao}". Clique em "Gerar" para criar um código livre.`
+      );
       return;
     }
 
@@ -198,20 +255,74 @@ export function EquipmentModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                ID_CODIGO *
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={FIELD_LIMITS.idCodigoMax}
-                value={form.idCodigo}
-                onChange={(e) =>
-                  setForm({ ...form, idCodigo: e.target.value.toUpperCase() })
-                }
-                placeholder="Ex: EPI108"
-                className="w-full px-3 py-2 text-xs font-mono uppercase border border-slate-300 focus:border-sky-700 focus:outline-none"
-              />
+              <div className="flex items-center justify-between gap-1.5 mb-1">
+                <label className="block text-xs font-medium text-slate-700">
+                  ID_CODIGO *
+                </label>
+                <button
+                  type="button"
+                  onClick={() => handleGenerateNextCode(codeCategory)}
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-700 hover:text-sky-900 cursor-pointer"
+                  title="Gerar próximo código interno livre da categoria selecionada"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Gerar</span>
+                </button>
+              </div>
+              <div className="flex gap-1.5">
+                {!editingItem && (
+                  <select
+                    aria-label="Grupo do código interno"
+                    value={codeCategory}
+                    onChange={(e) => {
+                      const nextCat = e.target.value as StockItemCategory;
+                      setCodeCategory(nextCat);
+                      if (!codeEditedManually || !form.idCodigo.trim() || Boolean(duplicateItem)) {
+                        handleGenerateNextCode(nextCat);
+                      }
+                    }}
+                    className="w-20 shrink-0 px-1.5 py-2 text-[11px] font-mono font-semibold border border-slate-300 bg-slate-50 text-slate-800 focus:border-sky-700 focus:outline-none cursor-pointer"
+                    title="Prefixo do código interno automático"
+                  >
+                    {CATEGORY_PREFIX_OPTIONS.map((opt) => (
+                      <option key={opt.category} value={opt.category}>
+                        {opt.prefix}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <input
+                  type="text"
+                  required
+                  maxLength={FIELD_LIMITS.idCodigoMax}
+                  value={form.idCodigo}
+                  onChange={(e) => {
+                    setCodeEditedManually(true);
+                    setForm({ ...form, idCodigo: e.target.value.toUpperCase() });
+                  }}
+                  placeholder="Ex: EPI108"
+                  className={`w-full min-w-0 px-3 py-2 text-xs font-mono uppercase border focus:outline-none ${
+                    duplicateItem
+                      ? 'border-amber-500 bg-amber-50/40 focus:border-amber-700'
+                      : 'border-slate-300 focus:border-sky-700'
+                  }`}
+                />
+              </div>
+              {duplicateItem && (
+                <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-1">
+                  <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                    <AlertTriangle className="w-3 h-3 shrink-0 text-amber-700" />
+                    <span className="truncate">Código já em uso</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateNextCode(codeCategory)}
+                    className="font-semibold text-amber-950 underline hover:no-underline shrink-0 cursor-pointer"
+                  >
+                    Gerar livre
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2">
@@ -396,11 +507,20 @@ export function EquipmentModal({
         items={items}
         applyToCurrentForm
         onClose={() => setOcrOpen(false)}
-        onApplyPrefill={(prefill) => {
-          setForm((prev) => ({
-            ...prev,
-            ...prefill,
-          }));
+        onApplyPrefill={(prefill, ocr) => {
+          setCodeCategory(ocr.categoriaSugerida);
+          setForm((prev) => {
+            const nextCode =
+              prefill.idCodigo ||
+              (!editingItem && !prev.idCodigo.trim()
+                ? suggestNextCodeForCategory(ocr.categoriaSugerida, items)
+                : prev.idCodigo);
+            return {
+              ...prev,
+              ...prefill,
+              idCodigo: nextCode,
+            };
+          });
           setOcrApplied(true);
           onToast?.('Campos do formulário preenchidos automaticamente via OCR.');
         }}

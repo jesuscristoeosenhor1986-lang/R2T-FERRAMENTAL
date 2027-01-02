@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  ExternalLink,
   ImageUp,
   Loader2,
   Pencil,
@@ -17,12 +18,19 @@ import {
 } from 'lucide-react';
 import { EquipmentFormValues, EquipmentItem } from '../types/inventory';
 import {
+  CATEGORY_PREFIX_OPTIONS,
+  StockItemCategory,
+  findDuplicateCodeItem,
+} from '../utils/inventoryHelpers';
+import { getFirebaseAiLogicUrl } from '../utils/googleAuth';
+import {
   OcrFieldSelection,
   ProductOcrResult,
   analyzeProductImageOcr,
   buildPrefillFromOcr,
   compressImageForOcr,
   findSimilarCatalogItem,
+  isFirebaseAiLogicSetupError,
   suggestNextCodeForCategory,
 } from '../utils/ocrHelper';
 
@@ -74,6 +82,7 @@ export function ProductOcrModal({
   const [result, setResult] = useState<ProductOcrResult | null>(null);
   const [editedDescricao, setEditedDescricao] = useState('');
   const [editedCode, setEditedCode] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<StockItemCategory>('EPI');
   const [showRawText, setShowRawText] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [selection, setSelection] = useState<OcrFieldSelection>({
@@ -221,6 +230,7 @@ export function ProductOcrModal({
 
         const nextCode = suggestNextCodeForCategory(ocr.categoriaSugerida, items);
         setResult(ocr);
+        setSelectedCategory(ocr.categoriaSugerida);
         setEditedDescricao(ocr.descricao);
         setEditedCode(nextCode);
 
@@ -328,6 +338,11 @@ export function ProductOcrModal({
       items
     );
   }, [result, editedDescricao, items]);
+
+  const duplicateCodeItem = useMemo(
+    () => (result && editedCode.trim() ? findDuplicateCodeItem(editedCode, items) : null),
+    [result, editedCode, items]
+  );
 
   if (!isOpen) return null;
 
@@ -570,18 +585,31 @@ export function ProductOcrModal({
               <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
               <div className="min-w-0 flex-1 space-y-2">
                 <p className="leading-relaxed break-words">{error}</p>
-                {lastCompressed && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void runOcrAnalysis(lastCompressed.base64, lastCompressed.mimeType)
-                    }
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold bg-white border border-red-300 text-red-800 hover:bg-red-100 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>Tentar novamente</span>
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {isFirebaseAiLogicSetupError(error) && (
+                    <a
+                      href={getFirebaseAiLogicUrl()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold bg-red-700 text-white hover:bg-red-800 cursor-pointer"
+                    >
+                      <span>Abrir Firebase AI Logic</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  {lastCompressed && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runOcrAnalysis(lastCompressed.base64, lastCompressed.mimeType)
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold bg-white border border-red-300 text-red-800 hover:bg-red-100 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Tentar novamente</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -729,16 +757,59 @@ export function ProductOcrModal({
                       className="mt-1 accent-sky-700"
                     />
                     <div className="min-w-0 flex-1 space-y-1">
-                      <span className="block text-[10px] font-bold text-slate-500">
-                        ID_CODIGO SUGERIDO
-                      </span>
-                      <input
-                        type="text"
-                        value={editedCode}
-                        onChange={(e) => setEditedCode(e.target.value.toUpperCase())}
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-full px-2 py-1 text-xs font-mono font-bold border border-slate-300 bg-white focus:border-sky-700 focus:outline-none uppercase"
-                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="block text-[10px] font-bold text-slate-500">
+                          ID_CODIGO INTERNO
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setEditedCode(suggestNextCodeForCategory(selectedCategory, items));
+                          }}
+                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-700 hover:text-sky-900 cursor-pointer"
+                          title="Gerar próximo código interno livre"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>Gerar</span>
+                        </button>
+                      </div>
+                      <div className="flex gap-1.5">
+                        <select
+                          aria-label="Grupo do código interno"
+                          value={selectedCategory}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => {
+                            const nextCat = e.target.value as StockItemCategory;
+                            setSelectedCategory(nextCat);
+                            setEditedCode(suggestNextCodeForCategory(nextCat, items));
+                          }}
+                          className="w-16 shrink-0 px-1 py-1 text-[11px] font-mono font-semibold border border-slate-300 bg-slate-50 text-slate-800 focus:border-sky-700 focus:outline-none cursor-pointer"
+                        >
+                          {CATEGORY_PREFIX_OPTIONS.map((opt) => (
+                            <option key={opt.category} value={opt.category}>
+                              {opt.prefix}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={editedCode}
+                          onChange={(e) => setEditedCode(e.target.value.toUpperCase())}
+                          onClick={(e) => e.stopPropagation()}
+                          className={`w-full min-w-0 px-2 py-1 text-xs font-mono font-bold border bg-white focus:outline-none uppercase ${
+                            duplicateCodeItem
+                              ? 'border-amber-500 focus:border-amber-700'
+                              : 'border-slate-300 focus:border-sky-700'
+                          }`}
+                        />
+                      </div>
+                      {duplicateCodeItem && (
+                        <p className="text-[10px] text-amber-800">
+                          Já existe em "{duplicateCodeItem.descricao}". Clique em Gerar.
+                        </p>
+                      )}
                     </div>
                   </label>
 
