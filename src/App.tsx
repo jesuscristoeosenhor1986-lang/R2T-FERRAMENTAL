@@ -61,6 +61,12 @@ import { ProductOcrModal } from './components/ProductOcrModal';
 import { R2Logo } from './components/R2Logo';
 import { LinkedDriveFile, loadSavedDriveLink } from './utils/googleDrive';
 import {
+  DriveDatabaseSnapshot,
+  DriveProjectDeletedError,
+  isDeletedProjectMessage,
+  parseDatabaseBackupJson,
+} from './utils/googleDriveDb';
+import {
   INITIAL_R2T_ITEMS,
   ORIGINAL_ROW_ORDER,
   parseSpreadsheetCsvToItems,
@@ -116,9 +122,11 @@ type StatusFilter = 'ALL' | 'GOOD' | 'REORDER' | 'CA_EXPIRED';
 export default function App() {
   const {
     syncingAction,
+    driveConfigured,
     driveConnected,
     driveProfile,
     driveDbMeta,
+    lastBackupAt,
     driveSyncState,
     driveError,
     clearDriveError,
@@ -126,6 +134,8 @@ export default function App() {
     saveGoogleDriveDbNow,
     reloadFromGoogleDriveDb,
     disconnectGoogleDriveDb,
+    exportLocalBackupJson,
+    restoreLocalBackupSnapshot,
     items,
     movements,
     collaborators,
@@ -187,6 +197,10 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [confirmReloadDrive, setConfirmReloadDrive] = useState(false);
   const [originCopied, setOriginCopied] = useState(false);
+  const [pendingBackupRestore, setPendingBackupRestore] = useState<{
+    fileName: string;
+    snapshot: DriveDatabaseSnapshot;
+  } | null>(null);
   const [policy, setPolicy] = useState<InventoryPolicyConfig>(() => loadPolicyConfig());
 
   useEffect(() => {
@@ -202,6 +216,7 @@ export default function App() {
   }, [policy]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -221,6 +236,60 @@ export default function App() {
     }
   };
 
+  const formatBackupDateTime = (iso?: string | null) => {
+    if (!iso) return '';
+    try {
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return '';
+      return dt.toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return '';
+    }
+  };
+
+  const handleExportLocalBackup = () => {
+    const info = exportLocalBackupJson();
+    setAccountMenuOpen(false);
+    setMobileMenuOpen(false);
+    showToast(
+      `Backup salvo: ${info.fileName} (${info.itemsCount} equipamentos, ${info.collaboratorsCount} colaboradores).`
+    );
+  };
+
+  const handleSelectBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const snapshot = parseDatabaseBackupJson(text);
+      setAccountMenuOpen(false);
+      setMobileMenuOpen(false);
+      setPendingBackupRestore({ fileName: file.name, snapshot });
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível ler o arquivo de backup JSON.'
+      );
+    }
+  };
+
+  const handleConfirmRestoreBackup = () => {
+    if (!pendingBackupRestore) return;
+    const { snapshot, fileName } = pendingBackupRestore;
+    restoreLocalBackupSnapshot(snapshot);
+    setPendingBackupRestore(null);
+    showToast(
+      `Backup restaurado de ${fileName} (${snapshot.items.length} equipamentos carregados).`
+    );
+  };
+
   const handleConnectDriveDb = async () => {
     setConfirmReloadDrive(false);
     try {
@@ -236,8 +305,15 @@ export default function App() {
           `Google Drive conectado! ${result.itemCount} itens carregados do arquivo r2t-almoxarifado-db.json.`
         );
       }
-    } catch {
-      // driveError banner already displays friendly error
+    } catch (err) {
+      if (
+        err instanceof DriveProjectDeletedError ||
+        (err instanceof Error && isDeletedProjectMessage(err.message))
+      ) {
+        showToast(
+          'Projeto antigo do Google Cloud excluído. Use os botões de Backup Local (.json) no menu.'
+        );
+      }
     }
   };
 
@@ -245,8 +321,13 @@ export default function App() {
     try {
       await saveGoogleDriveDbNow();
       showToast('Alterações salvas no Google Drive.');
-    } catch {
-      // driveError banner already displays friendly error
+    } catch (err) {
+      if (
+        err instanceof DriveProjectDeletedError ||
+        (err instanceof Error && isDeletedProjectMessage(err.message))
+      ) {
+        showToast('Projeto antigo do Google Cloud excluído. Dados mantidos no salvamento local.');
+      }
     }
   };
 
@@ -255,8 +336,13 @@ export default function App() {
     try {
       const snap = await reloadFromGoogleDriveDb();
       showToast(`Dados recarregados do Google Drive (${snap.items.length} itens).`);
-    } catch {
-      // driveError banner already displays friendly error
+    } catch (err) {
+      if (
+        err instanceof DriveProjectDeletedError ||
+        (err instanceof Error && isDeletedProjectMessage(err.message))
+      ) {
+        showToast('Projeto antigo do Google Cloud excluído. Dados mantidos no salvamento local.');
+      }
     }
   };
 
@@ -884,22 +970,55 @@ export default function App() {
                   role="menu"
                   className="absolute left-0 mt-2 w-72 max-w-[calc(100vw-2rem)] bg-white border border-slate-300 shadow-lg z-40"
                 >
+                  {/* Primary Section: Local Auto-Save & JSON Backup */}
+                  <div className="px-3.5 py-3 border-b border-slate-200 bg-slate-50/80 space-y-1">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+                      <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                      <span>Salvamento local ativo</span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      Suas alterações são salvas automaticamente neste navegador.
+                    </p>
+                    {lastBackupAt && (
+                      <div className="text-[10px] text-slate-500 pt-0.5">
+                        Último backup: {formatBackupDateTime(lastBackupAt)}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-1.5 space-y-0.5 border-b border-slate-200">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleExportLocalBackup}
+                      className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-900 transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0 text-sky-700" />
+                      <span>BAIXAR BACKUP (.JSON)</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => backupInputRef.current?.click()}
+                      className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
+                      <span>RESTAURAR BACKUP (.JSON)</span>
+                    </button>
+                  </div>
+
+                  {/* Secondary Section: Optional Google Drive */}
                   {driveConnected ? (
-                    <>
-                      <div className="px-3.5 py-3 border-b border-slate-200 bg-slate-50/80 space-y-1.5">
-                        <div className="text-xs font-semibold text-slate-900 truncate">
+                    <div className="p-1.5 space-y-0.5 border-b border-slate-200 bg-slate-50/40">
+                      <div className="px-3 py-1.5 space-y-0.5">
+                        <div className="text-[11px] font-semibold text-slate-900 truncate">
                           {driveProfile?.name || 'Google Drive conectado'}
                         </div>
-                        {driveProfile?.email && (
-                          <div className="text-[11px] text-slate-500 truncate">
-                            {driveProfile.email}
-                          </div>
-                        )}
-                        <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 font-medium pt-0.5">
+                        <div className="flex items-center gap-1.5 text-[10px] text-emerald-700 font-medium">
                           {driveSyncState === 'saving' || driveSyncState === 'loading' ? (
-                            <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                            <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
                           ) : (
-                            <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                            <Check className="w-3 h-3 shrink-0" />
                           )}
                           <span>
                             {driveSyncState === 'saving'
@@ -911,115 +1030,116 @@ export default function App() {
                                   : 'Banco Google Drive ativo'}
                           </span>
                         </div>
-                        <div className="text-[10px] font-mono text-slate-500 truncate">
-                          r2t-almoxarifado-db.json
-                        </div>
                       </div>
-                      <div className="p-1.5 space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={driveSyncState === 'saving' || driveSyncState === 'loading'}
+                        onClick={() => void handleSaveDriveDbNow()}
+                        className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        <Save className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
+                        <span>SALVAR AGORA NO DRIVE</span>
+                      </button>
+                      {!confirmReloadDrive ? (
                         <button
                           type="button"
                           role="menuitem"
                           disabled={driveSyncState === 'saving' || driveSyncState === 'loading'}
-                          onClick={() => void handleSaveDriveDbNow()}
+                          onClick={() => setConfirmReloadDrive(true)}
                           className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
                         >
-                          <Save className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
-                          <span>SALVAR AGORA NO DRIVE</span>
+                          <RefreshCw className="w-3.5 h-3.5 shrink-0 text-sky-700" />
+                          <span>RECARREGAR DO DRIVE</span>
                         </button>
-                        {!confirmReloadDrive ? (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            disabled={driveSyncState === 'saving' || driveSyncState === 'loading'}
-                            onClick={() => setConfirmReloadDrive(true)}
-                            className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 transition-colors cursor-pointer"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5 shrink-0 text-sky-700" />
-                            <span>RECARREGAR DO DRIVE</span>
-                          </button>
-                        ) : (
-                          <div className="mx-1 my-1 p-2.5 bg-amber-50 border border-amber-300 space-y-2">
-                            <p className="text-[11px] text-amber-950 leading-relaxed">
-                              Substituir os dados atuais pelos do arquivo salvo no Google Drive?
-                            </p>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => void handleReloadDriveDb()}
-                                className="flex-1 px-2 py-1 text-[11px] font-semibold bg-amber-700 text-white hover:bg-amber-800 cursor-pointer"
-                              >
-                                Confirmar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmReloadDrive(false)}
-                                className="px-2 py-1 text-[11px] font-medium border border-amber-300 bg-white text-amber-900 hover:bg-amber-100 cursor-pointer"
-                              >
-                                Cancelar
-                              </button>
-                            </div>
+                      ) : (
+                        <div className="mx-1 my-1 p-2.5 bg-amber-50 border border-amber-300 space-y-2">
+                          <p className="text-[11px] text-amber-950 leading-relaxed">
+                            Substituir os dados atuais pelos do arquivo salvo no Google Drive?
+                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void handleReloadDriveDb()}
+                              className="flex-1 px-2 py-1 text-[11px] font-semibold bg-amber-700 text-white hover:bg-amber-800 cursor-pointer"
+                            >
+                              Confirmar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmReloadDrive(false)}
+                              className="px-2 py-1 text-[11px] font-medium border border-amber-300 bg-white text-amber-900 hover:bg-amber-100 cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
                           </div>
-                        )}
-                        {driveDbMeta?.webViewLink && (
-                          <a
-                            href={driveDbMeta.webViewLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            role="menuitem"
-                            onClick={() => setAccountMenuOpen(false)}
-                            className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5 shrink-0 text-slate-500" />
-                            <span>ABRIR ARQUIVO NO DRIVE</span>
-                          </a>
-                        )}
-                        <PWAInstallButton onAction={() => setAccountMenuOpen(false)} />
-                        <button
-                          type="button"
+                        </div>
+                      )}
+                      {driveDbMeta?.webViewLink && (
+                        <a
+                          href={driveDbMeta.webViewLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
                           role="menuitem"
-                          onClick={handleDisconnectDriveDb}
-                          className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                          onClick={() => setAccountMenuOpen(false)}
+                          className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
                         >
-                          <LogOut className="w-3.5 h-3.5 shrink-0" />
-                          <span>DESCONECTAR DRIVE</span>
-                        </button>
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0 text-slate-500" />
+                          <span>ABRIR ARQUIVO NO DRIVE</span>
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleDisconnectDriveDb}
+                        className="w-full inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5 shrink-0" />
+                        <span>DESCONECTAR DRIVE</span>
+                      </button>
+                    </div>
+                  ) : driveConfigured ? (
+                    <div className="px-3.5 py-2.5 border-b border-slate-200 space-y-2">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                        Banco Google Drive
                       </div>
-                    </>
-                  ) : (
-                    <div className="p-3.5 space-y-2.5">
-                      <p className="text-[11px] text-slate-600 leading-relaxed">
-                        Conecte seu <strong>Google Drive</strong> para salvar estoque, movimentações, colaboradores e Fichas EPI automaticamente na nuvem.
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        Sincronize automaticamente com{' '}
+                        <span className="font-mono text-[10px] text-slate-700">
+                          r2t-almoxarifado-db.json
+                        </span>
+                        .
                       </p>
                       <button
                         type="button"
                         role="menuitem"
                         disabled={driveSyncState === 'connecting'}
                         onClick={() => void handleConnectDriveDb()}
-                        className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold bg-white text-slate-900 border border-slate-300 hover:bg-slate-50 disabled:opacity-60 transition-colors cursor-pointer"
+                        className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-[11px] font-semibold bg-white text-slate-900 border border-slate-300 hover:bg-slate-50 hover:border-slate-400 disabled:opacity-60 transition-colors cursor-pointer"
                       >
                         {driveSyncState === 'connecting' ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-700" />
                         ) : (
                           <svg
-                            viewBox="0 0 24 24"
-                            className="w-4 h-4 shrink-0"
+                            viewBox="0 0 48 48"
+                            className="w-3.5 h-3.5 shrink-0"
                             aria-hidden="true"
                           >
                             <path
-                              fill="#4285F4"
-                              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                              fill="#EA4335"
+                              d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
                             />
                             <path
-                              fill="#34A853"
-                              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+                              fill="#4285F4"
+                              d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
                             />
                             <path
                               fill="#FBBC05"
-                              d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+                              d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
                             />
                             <path
-                              fill="#EA4335"
-                              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+                              fill="#34A853"
+                              d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
                             />
                           </svg>
                         )}
@@ -1029,21 +1149,21 @@ export default function App() {
                             : 'CONECTAR GOOGLE DRIVE'}
                         </span>
                       </button>
-                      {driveDbMeta?.lastSyncedAt && (
-                        <p className="text-[10px] text-slate-500">
-                          Último backup no Drive: {formatDriveSyncTime(driveDbMeta.lastSyncedAt)}
-                        </p>
-                      )}
-                      <div className="pt-1 border-t border-slate-100">
-                        <PWAInstallButton onAction={() => setAccountMenuOpen(false)} />
+                    </div>
+                  ) : (
+                    <div className="px-3.5 py-2.5 border-b border-slate-200 space-y-0.5">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                        Google Drive
                       </div>
-                      {driveError && (
-                        <p className="text-[11px] text-red-700 leading-relaxed break-words">
-                          {driveError}
-                        </p>
-                      )}
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        Indisponível no momento. Seus dados continuam salvos localmente.
+                      </p>
                     </div>
                   )}
+
+                  <div className="p-1.5">
+                    <PWAInstallButton onAction={() => setAccountMenuOpen(false)} />
+                  </div>
                 </div>
               </>
             )}
@@ -1294,20 +1414,50 @@ export default function App() {
             </div>
           </div>
 
-          {/* Account & Cloud Persistence Footer */}
+          {/* Local Backup & Optional Drive Footer */}
           <div className="p-4 border-t border-slate-200 bg-slate-50/70 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800">
+              <HardDrive className="w-3.5 h-3.5 shrink-0" />
+              <span>Salvamento local ativo</span>
+            </div>
+            {lastBackupAt && (
+              <div className="text-[10px] text-slate-500">
+                Último backup: {formatBackupDateTime(lastBackupAt)}
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={handleExportLocalBackup}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-semibold bg-sky-700 text-white hover:bg-sky-800 transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>Baixar Backup (.json)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => backupInputRef.current?.click()}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-medium border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
+                <span>Restaurar Backup (.json)</span>
+              </button>
+            </div>
+
             {driveConnected ? (
-              <>
+              <div className="pt-2 border-t border-slate-200 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-xs font-medium text-slate-900 truncate">
+                    <div className="text-[11px] font-medium text-slate-900 truncate">
                       {driveProfile?.name || 'Google Drive conectado'}
                     </div>
-                    {driveProfile?.email && (
-                      <div className="text-[11px] text-slate-500 truncate">
-                        {driveProfile.email}
-                      </div>
-                    )}
+                    <div className="text-[10px] text-emerald-700 font-medium">
+                      {driveSyncState === 'saving'
+                        ? 'Salvando no Drive...'
+                        : driveDbMeta?.lastSyncedAt
+                          ? `Drive ativo · ${formatDriveSyncTime(driveDbMeta.lastSyncedAt)}`
+                          : 'Banco Google Drive ativo'}
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -1319,20 +1469,6 @@ export default function App() {
                     <LogOut className="w-3.5 h-3.5" />
                   </button>
                 </div>
-                <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 font-medium">
-                  {driveSyncState === 'saving' || driveSyncState === 'loading' ? (
-                    <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-                  ) : (
-                    <HardDrive className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span>
-                    {driveSyncState === 'saving'
-                      ? 'Salvando no Drive...'
-                      : driveDbMeta?.lastSyncedAt
-                        ? `Drive ativo · ${formatDriveSyncTime(driveDbMeta.lastSyncedAt)}`
-                        : 'Banco Google Drive ativo'}
-                  </span>
-                </div>
                 <button
                   type="button"
                   disabled={driveSyncState === 'saving' || driveSyncState === 'loading'}
@@ -1342,49 +1478,65 @@ export default function App() {
                   <Save className="w-3.5 h-3.5 text-emerald-700" />
                   <span>Salvar agora no Drive</span>
                 </button>
-                <div className="pt-1 border-t border-slate-200">
-                  <PWAInstallButton
-                    className="border border-sky-200 bg-sky-50/70 justify-center"
-                    onAction={() => setMobileMenuOpen(false)}
-                  />
-                </div>
-              </>
-            ) : (
-              <div className="space-y-2">
-                <p className="text-[11px] text-slate-600 leading-relaxed">
-                  Conecte seu Google Drive para salvar seus dados automaticamente em um arquivo na nuvem.
-                </p>
-                <button
-                  type="button"
-                  disabled={driveSyncState === 'connecting'}
-                  onClick={() => void handleConnectDriveDb()}
-                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold bg-white text-slate-900 border border-slate-300 hover:bg-slate-100 disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  {driveSyncState === 'connecting' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />
-                  ) : (
-                    <HardDrive className="w-3.5 h-3.5 text-sky-700" />
-                  )}
-                  <span>
-                    {driveSyncState === 'connecting'
-                      ? 'Conectando...'
-                      : 'Conectar Google Drive'}
-                  </span>
-                </button>
-                {driveError && (
-                  <p className="text-[11px] text-red-700 leading-relaxed break-words">
-                    {driveError}
-                  </p>
-                )}
               </div>
+            ) : driveConfigured ? (
+              <button
+                type="button"
+                disabled={driveSyncState === 'connecting'}
+                onClick={() => void handleConnectDriveDb()}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-[11px] font-semibold border border-slate-300 bg-white text-slate-900 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+              >
+                {driveSyncState === 'connecting' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-700" />
+                ) : (
+                  <svg
+                    viewBox="0 0 48 48"
+                    className="w-3.5 h-3.5 shrink-0"
+                    aria-hidden="true"
+                  >
+                    <path
+                      fill="#EA4335"
+                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                    />
+                    <path
+                      fill="#4285F4"
+                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                    />
+                  </svg>
+                )}
+                <span>
+                  {driveSyncState === 'connecting'
+                    ? 'Conectando...'
+                    : 'Conectar Google Drive'}
+                </span>
+              </button>
+            ) : (
+              <p className="text-[10px] text-slate-500 pt-1 border-t border-slate-200 leading-relaxed">
+                Google Drive indisponível no momento.
+              </p>
             )}
+
+            <div className="pt-1 border-t border-slate-200">
+              <PWAInstallButton
+                className="border border-sky-200 bg-sky-50/70 justify-center"
+                onAction={() => setMobileMenuOpen(false)}
+              />
+            </div>
           </div>
         </aside>
 
         {/* Main Workspace Content */}
         <main className="flex-1 min-w-0 p-4 lg:p-6 space-y-5">
-          {/* Google Drive Error Banner */}
-          {driveError && (
+          {/* Google Drive Error Banner (never shows stale deleted-project 403) */}
+          {driveError && !isDeletedProjectMessage(driveError) && (
             <div
               role="alert"
               className="bg-red-50 border border-red-300 px-4 py-3 text-xs text-red-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print"
@@ -2061,6 +2213,83 @@ export default function App() {
         }}
         onToast={showToast}
       />
+
+      <input
+        ref={backupInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => void handleSelectBackupFile(e)}
+      />
+
+      {pendingBackupRestore && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="restore-backup-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+        >
+          <div className="w-full max-w-md bg-white border border-slate-300 shadow-xl">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 bg-slate-50">
+              <h2
+                id="restore-backup-title"
+                className="text-sm font-bold text-slate-950"
+              >
+                Confirmar restauração de backup
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPendingBackupRestore(null)}
+                className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                aria-label="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs text-slate-700">
+              <p className="leading-relaxed">
+                Substituir os dados atuais pelos registros do arquivo{' '}
+                <strong className="text-slate-950 break-all">
+                  {pendingBackupRestore.fileName}
+                </strong>
+                ?
+              </p>
+              <div className="bg-slate-50 border border-slate-200 p-3 space-y-1 text-[11px] font-mono text-slate-800">
+                <div>Equipamentos: {pendingBackupRestore.snapshot.items.length}</div>
+                <div>Movimentações: {pendingBackupRestore.snapshot.movements.length}</div>
+                <div>Colaboradores: {pendingBackupRestore.snapshot.collaborators.length}</div>
+                <div>Fichas EPI: {pendingBackupRestore.snapshot.fichasEpi.length}</div>
+                {pendingBackupRestore.snapshot.updatedAt && (
+                  <div className="pt-1 text-slate-500 font-sans">
+                    Data do arquivo:{' '}
+                    {formatBackupDateTime(pendingBackupRestore.snapshot.updatedAt)}
+                  </div>
+                )}
+              </div>
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-3 py-2">
+                Dica: se quiser guardar uma cópia do estado atual antes, cancele e clique em{' '}
+                <strong>Baixar Backup (.json)</strong>.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-slate-200 bg-slate-50">
+              <button
+                type="button"
+                onClick={() => setPendingBackupRestore(null)}
+                className="px-3.5 py-2 text-xs font-medium border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRestoreBackup}
+                className="px-4 py-2 text-xs font-semibold bg-sky-700 text-white hover:bg-sky-800 cursor-pointer"
+              >
+                Restaurar dados
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <OfflineIndicator />
     </div>

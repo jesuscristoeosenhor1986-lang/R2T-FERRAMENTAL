@@ -1,13 +1,31 @@
+import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
+import {
+  Auth,
+  GoogleAuthProvider,
+  getAuth,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
+import firebaseConfig from '../../firebase-applet-config.json';
+
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/spreadsheets',
 ] as const;
 
-const DEFAULT_OAUTH_CLIENT_ID =
-  '552476257859-m7l04odi0em2dkefe7vj3m49sfverom2.apps.googleusercontent.com';
+export interface GoogleAuthProfile {
+  name: string;
+  email: string;
+}
 
 // Strictly in-memory token cache (never stored in localStorage or sessionStorage)
 let cachedAccessToken: string | null = null;
+let isSigningIn = false;
+
+let firebaseAppInstance: FirebaseApp | null = null;
+let firebaseAuthInstance: Auth | null = null;
+let authListenerInitialized = false;
 
 export function getGoogleAccessToken(): string | null {
   return cachedAccessToken;
@@ -21,175 +39,148 @@ export function clearGoogleAccessToken(): void {
   cachedAccessToken = null;
 }
 
-interface GisTokenResponse {
-  access_token?: string;
-  error?: string;
-  error_description?: string;
-  expires_in?: number;
-}
-
-interface GisTokenClient {
-  requestAccessToken: (overrideConfig?: { prompt?: string; hint?: string }) => void;
-}
-
-declare global {
-  interface Window {
-    google?: {
-      accounts?: {
-        oauth2?: {
-          initTokenClient: (config: {
-            client_id: string;
-            scope: string;
-            callback: (response: GisTokenResponse) => void;
-            error_callback?: (error: { type?: string; message?: string }) => void;
-          }) => GisTokenClient;
-        };
-      };
-    };
-  }
-}
-
-let gisLoadPromise: Promise<void> | null = null;
-
-export function loadGisScript(): Promise<void> {
-  if (typeof window === 'undefined') {
-    return Promise.reject(new Error('Navegador indisponível para autenticação Google.'));
-  }
-  if (window.google?.accounts?.oauth2?.initTokenClient) {
-    return Promise.resolve();
-  }
-  if (gisLoadPromise) {
-    return gisLoadPromise;
-  }
-  gisLoadPromise = new Promise<void>((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[src="https://accounts.google.com/gsi/client"]'
-    );
-    if (existing) {
-      existing.addEventListener('load', () => resolve(), { once: true });
-      existing.addEventListener(
-        'error',
-        () => {
-          gisLoadPromise = null;
-          reject(new Error('Falha ao carregar o serviço de login do Google.'));
-        },
-        { once: true }
-      );
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () => {
-      gisLoadPromise = null;
-      reject(
-        new Error(
-          'Não foi possível carregar o Google Identity Services. Verifique sua conexão ou bloqueadores.'
-        )
-      );
-    };
-    document.head.appendChild(script);
-  });
-  return gisLoadPromise;
-}
-
 export function getGoogleOAuthClientId(): string {
-  const fromEnv = (import.meta as { env?: Record<string, string | undefined> }).env
-    ?.VITE_GOOGLE_OAUTH_CLIENT_ID;
-  return (fromEnv && fromEnv.trim()) || DEFAULT_OAUTH_CLIENT_ID;
+  const fromConfig =
+    typeof firebaseConfig.oAuthClientId === 'string'
+      ? firebaseConfig.oAuthClientId.trim()
+      : '';
+  return fromConfig;
+}
+
+export function isGoogleDriveConfigured(): boolean {
+  return Boolean(
+    firebaseConfig.apiKey &&
+      firebaseConfig.authDomain &&
+      firebaseConfig.projectId
+  );
+}
+
+function getWorkspaceAuth(): Auth {
+  if (!isGoogleDriveConfigured()) {
+    throw new Error(
+      'Configuração do Google Drive indisponível. Verifique firebase-applet-config.json.'
+    );
+  }
+  if (!firebaseAppInstance) {
+    firebaseAppInstance =
+      getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+  }
+  if (!firebaseAuthInstance) {
+    firebaseAuthInstance = getAuth(firebaseAppInstance);
+  }
+  if (!authListenerInitialized) {
+    authListenerInitialized = true;
+    onAuthStateChanged(firebaseAuthInstance, (user) => {
+      if (!user && !isSigningIn) {
+        cachedAccessToken = null;
+      }
+    });
+  }
+  return firebaseAuthInstance;
+}
+
+function createWorkspaceProvider(
+  prompt: 'select_account' | 'consent' | '' = 'select_account'
+): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  for (const scope of WORKSPACE_SCOPES) {
+    provider.addScope(scope);
+  }
+  if (prompt) {
+    provider.setCustomParameters({ prompt });
+  }
+  return provider;
+}
+
+function formatGoogleAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const rawMessage =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+        ? String((err as { message?: unknown }).message || '')
+        : '';
+  const lower = rawMessage.toLowerCase();
+
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Janela de login fechada antes de concluir a autorização.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'O navegador bloqueou a janela de login do Google. Permita pop-ups e tente novamente.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const host =
+      typeof window !== 'undefined' && window.location?.hostname
+        ? window.location.hostname
+        : '';
+    return host
+      ? `Domínio "${host}" não está autorizado para login Google neste projeto.`
+      : 'Este domínio não está autorizado para login Google.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'O login com Google não está ativado no projeto Firebase.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Falha de rede ao conectar com o Google. Verifique sua conexão e tente novamente.';
+  }
+  if (lower.includes('origin_mismatch')) {
+    return 'Origem não autorizada no Google OAuth (origin_mismatch).';
+  }
+  if (code === 'auth/internal-error') {
+    return 'Erro interno na autenticação Google. Tente novamente em instantes.';
+  }
+  return rawMessage || 'Não foi possível autorizar o acesso ao Google Drive.';
 }
 
 /**
- * Requests a Google Drive/Sheets OAuth access token directly via Google Identity Services.
- * No Firebase dependency. Token is kept strictly in memory.
+ * Signs in via Firebase Auth popup (routed through authDomain to prevent origin_mismatch
+ * on dynamic preview URLs). Does NOT use Firestore. Token is kept strictly in memory.
  */
+export async function requestDriveAccessTokenWithProfile(
+  options: { prompt?: 'select_account' | 'consent' | '' } = {}
+): Promise<{ accessToken: string; profile: GoogleAuthProfile | null }> {
+  const auth = getWorkspaceAuth();
+  const provider = createWorkspaceProvider(options.prompt ?? 'select_account');
+
+  isSigningIn = true;
+  try {
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error(
+        'O Google não retornou a permissão de acesso ao Google Drive. Tente novamente e aceite as permissões.'
+      );
+    }
+    cachedAccessToken = credential.accessToken;
+    const email = result.user.email?.trim() || '';
+    const name = result.user.displayName?.trim() || email || 'Conta Google';
+    const profile: GoogleAuthProfile | null = email || name ? { name, email } : null;
+    return { accessToken: credential.accessToken, profile };
+  } catch (err) {
+    throw new Error(formatGoogleAuthError(err));
+  } finally {
+    isSigningIn = false;
+  }
+}
+
 export async function requestDriveAccessToken(
   options: { prompt?: 'select_account' | 'consent' | '' } = {}
 ): Promise<string> {
-  const clientId = getGoogleOAuthClientId();
-  if (!clientId) {
-    throw new Error('OAuth Client ID do Google não configurado.');
+  const { accessToken } = await requestDriveAccessTokenWithProfile(options);
+  return accessToken;
+}
+
+export async function signOutGoogleWorkspace(): Promise<void> {
+  cachedAccessToken = null;
+  if (!isGoogleDriveConfigured() || !firebaseAuthInstance) {
+    return;
   }
-
-  await loadGisScript();
-
-  const oauth2 = window.google?.accounts?.oauth2;
-  if (!oauth2?.initTokenClient) {
-    throw new Error('Serviço Google OAuth indisponível neste navegador.');
+  try {
+    await signOut(firebaseAuthInstance);
+  } catch {
+    // ignore sign-out errors while clearing local session state
   }
-
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : '';
-
-  return new Promise<string>((resolve, reject) => {
-    let settled = false;
-    const tokenClient = oauth2.initTokenClient({
-      client_id: clientId,
-      scope: WORKSPACE_SCOPES.join(' '),
-      callback: (response) => {
-        if (settled) return;
-        settled = true;
-        if (response.error || !response.access_token) {
-          const detail = response.error_description || response.error || '';
-          const lower = detail.toLowerCase();
-          if (response.error === 'access_denied') {
-            reject(new Error('Permissão negada para acessar o Google Drive.'));
-          } else if (lower.includes('origin_mismatch')) {
-            reject(
-              new Error(
-                origin
-                  ? `Origem não autorizada no Google Cloud (origin_mismatch). Adicione "${origin}" em Origens JavaScript autorizadas no Google Cloud Console.`
-                  : 'Origem não autorizada no Google Cloud (origin_mismatch).'
-              )
-            );
-          } else {
-            reject(
-              new Error(
-                detail
-                  ? `Não foi possível autorizar o Google Drive: ${detail}`
-                  : 'Não foi possível obter autorização do Google Drive.'
-              )
-            );
-          }
-          return;
-        }
-        setGoogleAccessToken(response.access_token);
-        resolve(response.access_token);
-      },
-      error_callback: (err) => {
-        if (settled) return;
-        settled = true;
-        const msg = err?.message || '';
-        if (err?.type === 'popup_closed') {
-          reject(new Error('Janela de login fechada antes de concluir a autorização.'));
-        } else if (err?.type === 'popup_failed_to_open') {
-          reject(
-            new Error(
-              'O navegador bloqueou a janela do Google. Permita pop-ups e tente novamente.'
-            )
-          );
-        } else if (msg.toLowerCase().includes('origin_mismatch')) {
-          reject(
-            new Error(
-              origin
-                ? `Origem não autorizada no Google Cloud (origin_mismatch). Adicione "${origin}" em Origens JavaScript autorizadas no Google Cloud Console.`
-                : 'Origem não autorizada no Google Cloud (origin_mismatch).'
-            )
-          );
-        } else {
-          reject(
-            new Error(msg || 'Erro ao abrir janela de autorização do Google Drive.')
-          );
-        }
-      },
-    });
-
-    tokenClient.requestAccessToken({
-      prompt: options.prompt ?? 'select_account',
-    });
-  });
 }

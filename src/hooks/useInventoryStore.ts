@@ -3,17 +3,23 @@ import { INITIAL_R2T_ITEMS } from '../data/seedCatalog';
 import {
   DriveDatabaseSnapshot,
   DriveDbMeta,
+  DriveProjectDeletedError,
   DriveUserProfile,
   disconnectDriveSession,
+  downloadDatabaseBackupJson,
   fetchDriveUserProfile,
   getActiveDriveToken,
+  isDeletedProjectMessage,
+  isGoogleDriveConfigured,
   loadDriveDbMeta,
+  loadLastBackupAt,
   loadLocalDbSnapshot,
   loadOrCreateDriveDatabase,
   readDriveDatabaseFile,
-  requestDriveAccessToken,
+  requestDriveAccessTokenWithProfile,
   saveDriveDbMeta,
   saveDriveDatabase,
+  saveLastBackupAt,
   saveLocalDbSnapshot,
 } from '../utils/googleDriveDb';
 import {
@@ -45,8 +51,8 @@ function clampCollaboratorPayload(values: CollaboratorFormValues): CollaboratorF
 
 /**
  * Store principal do almoxarifado R2T Ferramental.
- * Sem Firebase: salva automaticamente no navegador (localStorage) e,
- * quando conectado, sincroniza com o arquivo r2t-almoxarifado-db.json no Google Drive.
+ * Sem banco Firestore: salva automaticamente no navegador (localStorage) e,
+ * quando conectado, usa o arquivo r2t-almoxarifado-db.json no Google Drive como banco de dados.
  */
 export function useInventoryStore() {
   const initialLocal = useMemo(() => loadLocalDbSnapshot(), []);
@@ -70,10 +76,14 @@ export function useInventoryStore() {
       : {}
   );
 
-  // Google Drive JSON database state (direct GIS OAuth, strictly in-memory token)
+  // Google Drive JSON database state (gestao-c8a42 OAuth via Firebase Auth popup)
+  const driveConfigured = useMemo(() => isGoogleDriveConfigured(), []);
   const [driveConnected, setDriveConnected] = useState(false);
   const [driveProfile, setDriveProfile] = useState<DriveUserProfile | null>(null);
-  const [driveDbMeta, setDriveDbMeta] = useState<DriveDbMeta | null>(() => loadDriveDbMeta());
+  const [driveDbMeta, setDriveDbMeta] = useState<DriveDbMeta | null>(() =>
+    isGoogleDriveConfigured() ? loadDriveDbMeta() : null
+  );
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(() => loadLastBackupAt());
   const [driveSyncState, setDriveSyncState] = useState<
     'idle' | 'connecting' | 'saving' | 'loading' | 'error'
   >('idle');
@@ -143,6 +153,13 @@ export function useInventoryStore() {
           err instanceof Error
             ? err.message
             : 'Falha ao salvar alterações no Google Drive.';
+        if (err instanceof DriveProjectDeletedError || isDeletedProjectMessage(msg)) {
+          setDriveConnected(false);
+          setDriveDbMeta(null);
+          setDriveError(null);
+          setDriveSyncState('idle');
+          return;
+        }
         setDriveError(msg);
         setDriveSyncState('error');
         if (err instanceof Error && err.name === 'DriveAuthError') {
@@ -170,8 +187,9 @@ export function useInventoryStore() {
     setDriveError(null);
     setDriveSyncState('connecting');
     try {
-      const token = await requestDriveAccessToken({ prompt: 'select_account' });
-      const profile = await fetchDriveUserProfile(token);
+      const { accessToken: token, profile: authProfile } =
+        await requestDriveAccessTokenWithProfile({ prompt: 'select_account' });
+      const profile = authProfile || (await fetchDriveUserProfile(token));
       setDriveProfile(profile);
 
       const currentSnapshot: DriveDatabaseSnapshot = {
@@ -206,6 +224,13 @@ export function useInventoryStore() {
         err instanceof Error
           ? err.message
           : 'Não foi possível conectar ao Google Drive.';
+      if (err instanceof DriveProjectDeletedError || isDeletedProjectMessage(msg)) {
+        setDriveConnected(false);
+        setDriveDbMeta(null);
+        setDriveError(null);
+        setDriveSyncState('idle');
+        throw err;
+      }
       setDriveError(msg);
       setDriveSyncState('error');
       throw err;
@@ -238,6 +263,13 @@ export function useInventoryStore() {
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Erro ao salvar dados no Google Drive.';
+      if (err instanceof DriveProjectDeletedError || isDeletedProjectMessage(msg)) {
+        setDriveConnected(false);
+        setDriveDbMeta(null);
+        setDriveError(null);
+        setDriveSyncState('idle');
+        throw err;
+      }
       setDriveError(msg);
       setDriveSyncState('error');
       if (err instanceof Error && err.name === 'DriveAuthError') {
@@ -270,6 +302,13 @@ export function useInventoryStore() {
         err instanceof Error
           ? err.message
           : 'Erro ao carregar dados do Google Drive.';
+      if (err instanceof DriveProjectDeletedError || isDeletedProjectMessage(msg)) {
+        setDriveConnected(false);
+        setDriveDbMeta(null);
+        setDriveError(null);
+        setDriveSyncState('idle');
+        throw err;
+      }
       setDriveError(msg);
       setDriveSyncState('error');
       if (err instanceof Error && err.name === 'DriveAuthError') {
@@ -278,6 +317,39 @@ export function useInventoryStore() {
       throw err;
     }
   }, [applyDriveSnapshot, driveDbMeta]);
+
+  const exportLocalBackupJson = useCallback(() => {
+    const nowIso = new Date().toISOString();
+    const snapshot: DriveDatabaseSnapshot = {
+      version: 1,
+      unitCode: 'R2T-AMOX.FSA',
+      updatedAt: nowIso,
+      items,
+      movements,
+      collaborators,
+      fichasEpi,
+      fichaEntries,
+    };
+    const fileName = downloadDatabaseBackupJson(snapshot);
+    saveLastBackupAt(nowIso);
+    setLastBackupAt(nowIso);
+    return {
+      fileName,
+      itemsCount: items.length,
+      movementsCount: movements.length,
+      collaboratorsCount: collaborators.length,
+      fichasCount: fichasEpi.length,
+    };
+  }, [collaborators, fichaEntries, fichasEpi, items, movements]);
+
+  const restoreLocalBackupSnapshot = useCallback((snapshot: DriveDatabaseSnapshot) => {
+    setItems(snapshot.items.length > 0 ? snapshot.items : INITIAL_R2T_ITEMS);
+    setMovements(snapshot.movements);
+    setCollaborators(snapshot.collaborators);
+    setFichasEpi(snapshot.fichasEpi);
+    setFichaEntries(snapshot.fichaEntries);
+    saveLocalDbSnapshot(snapshot);
+  }, []);
 
   const disconnectGoogleDriveDb = useCallback(() => {
     if (driveSaveTimerRef.current) clearTimeout(driveSaveTimerRef.current);
@@ -662,9 +734,11 @@ export function useInventoryStore() {
   return useMemo(
     () => ({
       syncingAction,
+      driveConfigured,
       driveConnected,
       driveProfile,
       driveDbMeta,
+      lastBackupAt,
       driveSyncState,
       driveError,
       clearDriveError,
@@ -672,6 +746,8 @@ export function useInventoryStore() {
       saveGoogleDriveDbNow,
       reloadFromGoogleDriveDb,
       disconnectGoogleDriveDb,
+      exportLocalBackupJson,
+      restoreLocalBackupSnapshot,
       items,
       movements,
       collaborators,
@@ -698,9 +774,11 @@ export function useInventoryStore() {
     }),
     [
       syncingAction,
+      driveConfigured,
       driveConnected,
       driveProfile,
       driveDbMeta,
+      lastBackupAt,
       driveSyncState,
       driveError,
       clearDriveError,
@@ -708,6 +786,8 @@ export function useInventoryStore() {
       saveGoogleDriveDbNow,
       reloadFromGoogleDriveDb,
       disconnectGoogleDriveDb,
+      exportLocalBackupJson,
+      restoreLocalBackupSnapshot,
       items,
       movements,
       collaborators,

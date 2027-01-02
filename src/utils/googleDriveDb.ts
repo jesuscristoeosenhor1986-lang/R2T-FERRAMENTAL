@@ -14,13 +14,36 @@ import {
   clearGoogleAccessToken,
   getGoogleAccessToken,
   requestDriveAccessToken,
+  requestDriveAccessTokenWithProfile,
+  signOutGoogleWorkspace,
 } from './googleAuth';
 
-export { requestDriveAccessToken };
+export { requestDriveAccessToken, requestDriveAccessTokenWithProfile };
+export { isGoogleDriveConfigured } from './googleAuth';
 
 export const DRIVE_DB_FILENAME = 'r2t-almoxarifado-db.json';
 const DRIVE_DB_META_KEY = 'r2t_drive_db_meta_v1';
 const LOCAL_DB_STORAGE_KEY = 'r2t_local_db_v1';
+const LOCAL_LAST_BACKUP_KEY = 'r2t_last_backup_at_v1';
+
+export class DriveProjectDeletedError extends Error {
+  constructor(
+    message = 'O projeto do Google Cloud vinculado foi excluído. Use o backup local em arquivo .json ou configure um novo Client ID.'
+  ) {
+    super(message);
+    this.name = 'DriveProjectDeletedError';
+  }
+}
+
+export function isDeletedProjectMessage(message?: string | null): boolean {
+  if (!message) return false;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('has been deleted') ||
+    lower.includes('project_deleted') ||
+    (lower.includes('project #') && lower.includes('deleted'))
+  );
+}
 
 export interface DriveDatabaseSnapshot {
   version: 1;
@@ -47,6 +70,7 @@ export interface DriveUserProfile {
 
 export function disconnectDriveSession(): void {
   clearGoogleAccessToken();
+  void signOutGoogleWorkspace();
 }
 
 export function getActiveDriveToken(): string | null {
@@ -112,6 +136,91 @@ export function saveLocalDbSnapshot(snapshot: DriveDatabaseSnapshot): void {
   }
 }
 
+export function loadLastBackupAt(): string | null {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_LAST_BACKUP_KEY);
+    return raw && raw.trim() ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastBackupAt(iso: string): void {
+  try {
+    window.localStorage.setItem(LOCAL_LAST_BACKUP_KEY, iso);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function downloadDatabaseBackupJson(snapshot: DriveDatabaseSnapshot): string {
+  const datePart = new Date().toISOString().slice(0, 10);
+  const fileName = `r2t-almoxarifado-backup-${datePart}.json`;
+  const payload: DriveDatabaseSnapshot = {
+    version: 1,
+    unitCode: 'R2T-AMOX.FSA',
+    updatedAt: snapshot.updatedAt || new Date().toISOString(),
+    items: snapshot.items,
+    movements: snapshot.movements,
+    collaborators: snapshot.collaborators,
+    fichasEpi: snapshot.fichasEpi,
+    fichaEntries: snapshot.fichaEntries,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return fileName;
+}
+
+export function parseDatabaseBackupJson(rawText: string): DriveDatabaseSnapshot {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new Error('Arquivo inválido: não é um JSON válido.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Estrutura inválida: o backup precisa ser um objeto JSON.');
+  }
+  const obj = parsed as Partial<DriveDatabaseSnapshot>;
+  const hasAnyValidArray =
+    Array.isArray(obj.items) ||
+    Array.isArray(obj.movements) ||
+    Array.isArray(obj.collaborators) ||
+    Array.isArray(obj.fichasEpi);
+  if (!hasAnyValidArray) {
+    throw new Error(
+      'Este arquivo JSON não corresponde a um backup do almoxarifado R2T Ferramental.'
+    );
+  }
+  return {
+    version: 1,
+    unitCode: 'R2T-AMOX.FSA',
+    updatedAt:
+      typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+        ? obj.updatedAt
+        : new Date().toISOString(),
+    items: Array.isArray(obj.items) ? obj.items : [],
+    movements: Array.isArray(obj.movements) ? obj.movements : [],
+    collaborators: Array.isArray(obj.collaborators) ? obj.collaborators : [],
+    fichasEpi: Array.isArray(obj.fichasEpi) ? obj.fichasEpi : [],
+    fichaEntries:
+      obj.fichaEntries &&
+      typeof obj.fichaEntries === 'object' &&
+      !Array.isArray(obj.fichaEntries)
+        ? obj.fichaEntries
+        : {},
+  };
+}
+
 async function driveFetch(
   url: string,
   token: string,
@@ -134,6 +243,11 @@ async function driveFetch(
       detail = json?.error?.message || '';
     } catch {
       detail = '';
+    }
+    if (res.status === 403 && isDeletedProjectMessage(detail)) {
+      clearGoogleAccessToken();
+      clearDriveDbMeta();
+      throw new DriveProjectDeletedError();
     }
     throw new Error(
       detail
